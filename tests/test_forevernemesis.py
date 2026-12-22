@@ -1,0 +1,932 @@
+#!/usr/bin/env python3
+"""
+ForeverNemesis v1.0.0 Comprehensive Triple-Check Lua Runtime, Behavioral & 2D Layout Verification Suite
+Verifies:
+  1. Static Lua Syntax, Escape, Block-Balance, ERR-108 Dot-vs-Colon & Interface 16001 / Blizzard TOS Validator
+  2. Strict runtime C++ `rawequal(self, widget)` trap on EVERY widget method + C++ `ADDON_ACTION_FORBIDDEN` trap on COMBAT_LOG_*
+  3. Scenario 1: PvP Death via Blizzard `C_DeathRecap` (`PLAYER_DEAD` -> 0.40s & 1.25s timers) with pulled enemy character stats
+     (Class, Race, Gender, Level, Guild/Rank, PvP Honor Rank, Max HP, Killing-Blow Spell & Crit Damage, Zone/Coords) + 0 double-counting!
+  4. Scenario 2: Fallback 12s Hostile Engagement Death Attribution (no "Player-" GUID in DeathRecap) + Self-Damage Suicide Exclusion!
+  5. Scenario 3: Manual Hit List Add + Slash Aliases (`/nemesis`, `/fn`, `/vengeance`, `/vengance`, `/fv`) + 6-Layer NPCScan Auto-Scanner
+     (Nameplate, Mouseover, Target, Unit Target, Soft-Enemy, Stealthed Nearby Emote + Live 3D `PlayerModel:SetUnit` Upgrade!)
+     + 45s Cooldown + Scanner OFF 0-alert Dormancy + UIParent-parented `ForeverNemesisTargetSecureBtn` `/targetexact` + Mid-Combat `[X]` Close (`0` taint / `0` blocked)!
+  6. Scenario 4: Revenge Kills (`CHAT_MSG_COMBAT_HONOR_GAIN` + Nearby Enemy Corpse Confirmation + 60s Per-Victim Deduplication)!
+  7. Scenario 5: 2D Sibling Bounding-Box Overlap Solver across `ForeverNemesisFrame` (all 3 Tabs + 3D Dossier), `ForeverNemesisAlertFrame`,
+     `ForeverNemesisGuideFrame` (all 4 steps), and `ForeverNemesisPillFrame` in BOTH `IllusoryBias Navy/Gold` and `Standard WoW` themes!
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from lupa import LuaRuntime
+
+NEMESIS_ROOT = Path(r"C:\Users\gerdt\Github\ForeverNemesis")
+WOWENGINE_ROOT = Path(r"C:\Users\gerdt\Github\WOWEngine")
+sys.path.insert(0, str(WOWENGINE_ROOT / "agent"))
+import lua_validator  # noqa: E402
+
+PASS_COUNT = 0
+
+
+def check(cond: bool, msg: str) -> None:
+    global PASS_COUNT
+    if not cond:
+        raise AssertionError(f"ASSERTION FAILED: {msg}")
+    PASS_COUNT += 1
+
+
+# 0. Static Validator Gate
+errs = lua_validator.validate_repo(NEMESIS_ROOT)
+check(len(errs) == 0, f"lua_validator failed on ForeverNemesis: {errs}")
+print("[PASS 0] lua_validator.py 0 errors across standalone ForeverNemesis")
+
+LUA_HARNESS = r"""
+_G = _G or {}
+unpack = unpack or table.unpack
+BackdropTemplateMixin = {}
+UISpecialFrames = {}
+SlashCmdList = {}
+FORBIDDEN_LOG = {}
+BLOCKED_LOG = {}
+CHAT_LOG = {}
+SOUNDS_PLAYED = {}
+STATE_DRIVERS = {}
+ALL_FRAMES = {}
+TIMERS = {}
+
+local FORBIDDEN_EVENTS = {
+    ["COMBAT_LOG_EVENT_UNFILTERED"] = true,
+    ["COMBAT_LOG_EVENT"] = true,
+}
+
+STATE = {
+    nowWall = 1766400000,
+    nowMono = 1000.0,
+    inCombat = false,
+    isDead = false,
+    cvarKeyDown = true,
+    zone = "Stranglethorn Vale",
+    subZone = "Nesingwary's Expedition",
+    mapID = 1434,
+    mapX = 0.384,
+    mapY = 0.712,
+    units = {
+        player = {
+            exists = true, isPlayer = true, name = "Kenny", realm = "Forever",
+            guid = "Player-16001-00000001", classLoc = "Mage", classFile = "MAGE",
+            raceLoc = "Human", raceFile = "Human", sex = 2, level = 60,
+            faction = "Alliance", guild = "South Park", guildRank = "Officer",
+            pvpRank = 7, pvpRankName = "Knight-Lieutenant",
+            hp = 3400, maxHP = 3400, powerType = 0, powerTok = "MANA", power = 5800, maxPower = 5800,
+            enemy = false, dead = false, combat = false,
+        },
+    },
+    recapEvents = {},
+}
+
+function issecretvalue(v) return type(v) == "table" and v.__secret == true end
+function time() return STATE.nowWall end
+function GetTime() return STATE.nowMono end
+function InCombatLockdown() return STATE.inCombat == true end
+function IsInGroup() return false end
+function IsInRaid() return false end
+function GetRealZoneText() return STATE.zone end
+function GetZoneText() return STATE.zone end
+function GetSubZoneText() return STATE.subZone end
+function GetCursorPosition() return 500, 500 end
+
+function GetCVarBool(k)
+    if k == "ActionButtonUseKeyDown" then return STATE.cvarKeyDown end
+    return false
+end
+function GetCVar(k)
+    if k == "ActionButtonUseKeyDown" then return STATE.cvarKeyDown and "1" or "0" end
+    return "0"
+end
+C_CVar = { GetCVarBool = GetCVarBool }
+
+function PlaySound(id) table.insert(SOUNDS_PLAYED, id) end
+
+-- Forbidden Interface 16001 traps
+function CombatLogGetCurrentEventInfo()
+    table.insert(FORBIDDEN_LOG, "CombatLogGetCurrentEventInfo")
+    error("ADDON_ACTION_FORBIDDEN")
+end
+C_CombatLog = setmetatable({}, {
+    __index = function(_, k)
+        return function()
+            table.insert(FORBIDDEN_LOG, "C_CombatLog." .. tostring(k))
+            error("ADDON_ACTION_FORBIDDEN")
+        end
+    end,
+})
+
+local function U(tok)
+    if type(tok) ~= "string" then return nil end
+    if STATE.units[tok] then return STATE.units[tok] end
+    if string.sub(tok, -6) == "target" then
+        local base = string.sub(tok, 1, #tok - 6)
+        local bu = STATE.units[base]
+        if bu and bu.targetUnit and STATE.units[bu.targetUnit] then
+            return STATE.units[bu.targetUnit]
+        end
+    end
+    return nil
+end
+
+function UnitExists(u) local d = U(u); return d ~= nil and d.exists ~= false end
+function UnitIsPlayer(u) local d = U(u); return d ~= nil and d.isPlayer == true end
+function UnitIsUnit(a, b)
+    local da, db = U(a), U(b)
+    return da ~= nil and db ~= nil and da.guid ~= nil and da.guid == db.guid
+end
+function UnitName(u) local d = U(u); if not d then return nil end; return d.name, d.realm end
+function UnitFullName(u) local d = U(u); if not d then return nil end; return d.name, d.realm end
+function UnitGUID(u) local d = U(u); return d and d.guid or nil end
+function UnitClass(u) local d = U(u); if not d then return nil end; return d.classLoc, d.classFile end
+function UnitRace(u) local d = U(u); if not d then return nil end; return d.raceLoc, d.raceFile end
+function UnitSex(u) local d = U(u); return d and d.sex or 2 end
+function UnitLevel(u) local d = U(u); return d and d.level or 60 end
+function UnitFactionGroup(u) local d = U(u); return d and d.faction or "Alliance" end
+function UnitClassification(u) local d = U(u); return (d and d.classification) or "normal" end
+function GetGuildInfo(u) local d = U(u); if not d or not d.guild then return nil end; return d.guild, d.guildRank or "Member", 2 end
+function UnitPVPRank(u) local d = U(u); return d and d.pvpRank or 0 end
+function GetPVPRankInfo(r)
+    for _, d in pairs(STATE.units) do
+        if d.pvpRank == r and d.pvpRankName then return d.pvpRankName, r end
+    end
+    return "Centurion", r
+end
+function UnitHealth(u) local d = U(u); return d and d.hp or 0 end
+function UnitHealthMax(u) local d = U(u); return d and d.maxHP or 0 end
+function UnitPowerType(u) local d = U(u); return (d and d.powerType) or 0, (d and d.powerTok) or "MANA" end
+function UnitPower(u) local d = U(u); return d and d.power or 0 end
+function UnitPowerMax(u) local d = U(u); return d and d.maxPower or 0 end
+function UnitIsEnemy(a, b)
+    local da, db = U(a), U(b)
+    if not da or not db then return false end
+    return da.faction ~= db.faction or db.enemy == true
+end
+function UnitCanAttack(a, b) return UnitIsEnemy(a, b) end
+function UnitAffectingCombat(u) local d = U(u); return d ~= nil and d.combat == true end
+function UnitIsDeadOrGhost(u)
+    if u == "player" then return STATE.isDead == true end
+    local d = U(u)
+    return d ~= nil and d.dead == true
+end
+function CheckInteractDistance(u, idx) return UnitExists(u) and idx == 1 end
+function UnitInRange(u) return UnitExists(u) end
+function GetPlayerInfoByGUID(guid)
+    for _, d in pairs(STATE.units) do
+        if d.guid == guid then
+            return d.classLoc, d.classFile, d.raceLoc, d.raceFile, d.sex, d.name, d.realm
+        end
+    end
+    return nil
+end
+
+C_Map = {
+    GetBestMapForUnit = function(u) return STATE.mapID end,
+    GetPlayerMapPosition = function(mapID, u)
+        return {
+            x = STATE.mapX,
+            y = STATE.mapY,
+            GetXY = function(self) return self.x, self.y end,
+        }
+    end,
+    SetUserWaypoint = function(pt) LAST_WAYPOINT = pt end,
+}
+UiMapPoint = {
+    CreateFromCoordinates = function(m, x, y) return { mapID = m, x = x, y = y } end,
+}
+C_SuperTrack = {
+    SetSuperTrackedUserWaypoint = function(v) LAST_SUPERTRACK = v end,
+}
+C_DeathRecap = {
+    HasRecapEvents = function() return #STATE.recapEvents > 0 end,
+    GetRecapEvents = function() return STATE.recapEvents end,
+}
+C_Spell = {
+    GetSpellName = function(id)
+        if id == 8676 then return "Ambush" end
+        return "Spell#" .. tostring(id)
+    end,
+}
+C_ChatInfo = {
+    RegisterAddonMessagePrefix = function() return true end,
+    SendAddonMessage = function() return true end,
+}
+C_Timer = {
+    After = function(sec, fn)
+        table.insert(TIMERS, { due = STATE.nowMono + (tonumber(sec) or 0), fn = fn })
+    end,
+}
+
+function AdvanceTime(dt)
+    STATE.nowMono = STATE.nowMono + dt
+    STATE.nowWall = STATE.nowWall + math.floor(dt)
+    local guard = 0
+    while guard < 100 do
+        guard = guard + 1
+        local nextIdx, bestDue = nil, nil
+        for i, t in ipairs(TIMERS) do
+            if t.due <= STATE.nowMono + 0.0001 and (not bestDue or t.due < bestDue) then
+                bestDue = t.due
+                nextIdx = i
+            end
+        end
+        if not nextIdx then break end
+        local item = table.remove(TIMERS, nextIdx)
+        item.fn()
+    end
+end
+
+-- Strict C++ Widget Simulator with `rawequal(self, w)` Dot-vs-Colon Trap & Combat Lockdown Protection!
+local function NewWidget(frameType, name, parent, template)
+    local w = {
+        _type = frameType,
+        _name = name,
+        _parent = parent,
+        _template = tostring(template or ""),
+        _isSecure = string.find(tostring(template or ""), "Secure", 1, true) ~= nil,
+        _shown = true,
+        _width = 100,
+        _height = 24,
+        _alpha = 1.0,
+        _strata = (parent and parent._strata) or "MEDIUM",
+        _level = ((parent and parent._level) or 5) + 1,
+        _points = {},
+        _scripts = {},
+        _events = {},
+        _attrs = {},
+        _children = {},
+        _regions = {},
+        _text = "",
+        _enabled = true,
+        _checked = false,
+        _unitSet = nil,
+    }
+    if parent and type(parent._children) == "table" then
+        table.insert(parent._children, w)
+    end
+
+    local function hasSecureDescendant(node)
+        if node._isSecure then return true end
+        for _, ch in ipairs(node._children or {}) do
+            if hasSecureDescendant(ch) then return true end
+        end
+        return false
+    end
+
+    function w:GetName() return self._name end
+    function w:GetObjectType() return self._type end
+    function w:GetParent() return self._parent end
+    function w:SetParent(p) self._parent = p end
+    function w:IsShown() return self._shown == true end
+    function w:Show()
+        if STATE.inCombat and hasSecureDescendant(self) then
+            table.insert(BLOCKED_LOG, "Show() in combat on secure frame: " .. tostring(self._name))
+        end
+        local wasHidden = not self._shown
+        self._shown = true
+        if wasHidden and self._scripts["OnShow"] then self._scripts["OnShow"](self) end
+    end
+    function w:Hide()
+        if STATE.inCombat and hasSecureDescendant(self) then
+            table.insert(BLOCKED_LOG, "Hide() in combat on secure frame: " .. tostring(self._name))
+        end
+        local wasShown = self._shown
+        self._shown = false
+        if wasShown and self._scripts["OnHide"] then self._scripts["OnHide"](self) end
+    end
+    function w:SetShown(val) if val then self:Show() else self:Hide() end end
+    function w:SetSize(width, height) self._width = tonumber(width) or self._width; self._height = tonumber(height) or self._height end
+    function w:SetWidth(width) self._width = tonumber(width) or self._width end
+    function w:SetHeight(height) self._height = tonumber(height) or self._height end
+    function w:GetWidth() return self._width end
+    function w:GetHeight() return self._height end
+    function w:GetSize() return self._width, self._height end
+    function w:SetFrameStrata(s) self._strata = s end
+    function w:GetFrameStrata() return self._strata end
+    function w:SetFrameLevel(l)
+        if STATE.inCombat and hasSecureDescendant(self) then
+            table.insert(BLOCKED_LOG, "SetFrameLevel() in combat on secure frame: " .. tostring(self._name))
+        end
+        self._level = tonumber(l) or self._level
+    end
+    function w:GetFrameLevel() return self._level end
+    function w:SetToplevel(v) self._toplevel = (v ~= false) end
+    function w:SetClampedToScreen() end
+    function w:SetMovable() end
+    function w:EnableMouse() end
+    function w:RegisterForDrag() end
+    function w:RegisterForClicks() end
+    function w:StartMoving() end
+    function w:StopMovingOrSizing() end
+    function w:SetBackdrop(b) self._backdrop = b end
+    function w:SetBackdropColor(...) self._bgColor = { ... } end
+    function w:SetBackdropBorderColor(...) self._borderColor = { ... } end
+    function w:SetAttribute(k, v)
+        if STATE.inCombat and self._isSecure then
+            table.insert(BLOCKED_LOG, "SetAttribute() in combat on secure frame: " .. tostring(self._name))
+        end
+        self._attrs[k] = v
+    end
+    function w:GetAttribute(k) return self._attrs[k] end
+    function w:ClearAllPoints() self._points = {} end
+    function w:SetPoint(point, relTo, relPoint, x, y)
+        if type(relTo) == "number" or relTo == nil then
+            y = relPoint; x = relTo; relTo = self._parent or UIParent; relPoint = point
+        elseif type(relPoint) == "number" then
+            y = x; x = relPoint; relPoint = point
+        end
+        if type(relTo) == "string" then relTo = _G[relTo] or self._parent or UIParent end
+        table.insert(self._points, {
+            point = tostring(point or "CENTER"),
+            relTo = relTo or self._parent or UIParent,
+            relPoint = tostring(relPoint or point or "CENTER"),
+            x = tonumber(x) or 0,
+            y = tonumber(y) or 0,
+        })
+    end
+    function w:SetAllPoints(relTo)
+        relTo = relTo or self._parent or UIParent
+        self._points = {
+            { point = "TOPLEFT", relTo = relTo, relPoint = "TOPLEFT", x = 0, y = 0 },
+            { point = "BOTTOMRIGHT", relTo = relTo, relPoint = "BOTTOMRIGHT", x = 0, y = 0 },
+        }
+    end
+    function w:GetPoint(i)
+        local p = self._points[i or 1]
+        if not p then return "CENTER", UIParent, "CENTER", 0, 0 end
+        return p.point, p.relTo, p.relPoint, p.x, p.y
+    end
+    function w:GetCenter() return 700, 450 end
+    function w:GetEffectiveScale() return 1.0 end
+    function w:SetScript(ev, fn) self._scripts[ev] = fn end
+    function w:GetScript(ev) return self._scripts[ev] end
+    function w:HookScript(ev, fn)
+        local prev = self._scripts[ev]
+        if prev then self._scripts[ev] = function(...) prev(...); fn(...) end else self._scripts[ev] = fn end
+    end
+    function w:RegisterEvent(ev)
+        if FORBIDDEN_EVENTS[ev] then
+            table.insert(FORBIDDEN_LOG, "RegisterEvent:" .. tostring(ev))
+            error("ADDON_ACTION_FORBIDDEN: " .. tostring(ev))
+        end
+        self._events[ev] = true
+    end
+    function w:UnregisterEvent(ev) self._events[ev] = nil end
+    function w:UnregisterAllEvents() self._events = {} end
+
+    function w:SetText(t)
+        self._text = tostring(t or "")
+        if self._type == "EditBox" and self._scripts["OnTextChanged"] then
+            self._scripts["OnTextChanged"](self, false)
+        end
+    end
+    function w:GetText() return self._text or "" end
+    function w:SetTextColor() end
+    function w:SetFontObject() end
+    function w:SetJustifyH() end
+    function w:SetJustifyV() end
+    function w:SetWordWrap() end
+    function w:SetMaxLetters() end
+    function w:SetAutoFocus() end
+    function w:SetTextInsets() end
+    function w:ClearFocus() end
+    function w:HasFocus() return false end
+    function w:SetEnabled(v) self._enabled = (v ~= false) end
+    function w:Enable() self._enabled = true end
+    function w:Disable() self._enabled = false end
+    function w:IsEnabled() return self._enabled ~= false end
+    function w:SetChecked(v) self._checked = (v == true or v == 1) end
+    function w:GetChecked() return self._checked == true end
+    function w:Click(mouseBtn)
+        if self._scripts["OnClick"] then self._scripts["OnClick"](self, mouseBtn or "LeftButton") end
+        if self._scripts["PostClick"] then self._scripts["PostClick"](self, mouseBtn or "LeftButton") end
+    end
+    function w:SetTexture(tex) self._texture = tex end
+    function w:SetColorTexture(r, g, b, a) self._colorTex = { r, g, b, a } end
+    function w:SetVertexColor() end
+    function w:SetTexCoord() end
+    function w:SetHighlightTexture() end
+
+    -- PlayerModel 3D methods
+    if frameType == "PlayerModel" then
+        function w:ClearModel() self._unitSet = nil end
+        function w:SetUnit(u) self._unitSet = u; return true end
+        function w:SetPortraitZoom(z) self._zoom = z end
+        function w:SetFacing(f) self._facingVal = f end
+    end
+
+    if frameType == "Texture" then
+        function w:CreateAnimationGroup()
+            local ag = {}
+            function ag:SetLooping() end
+            function ag:CreateAnimation()
+                local anim = {}
+                function anim:SetFromAlpha() end
+                function anim:SetToAlpha() end
+                function anim:SetDuration() end
+                function anim:SetScale() end
+                return anim
+            end
+            function ag:Play() end
+            function ag:Stop() end
+            return ag
+        end
+    end
+
+    if frameType == "GameTooltip" then
+        function w:SetOwner() end
+        function w:AddLine() end
+        function w:Hide() self._shown = false end
+    end
+
+    function w:CreateTexture(rName)
+        local tex = NewWidget("Texture", rName, self)
+        table.insert(self._regions, tex)
+        return tex
+    end
+    function w:CreateFontString(rName)
+        local fs = NewWidget("FontString", rName, self)
+        fs._height = 14
+        table.insert(self._regions, fs)
+        return fs
+    end
+
+    -- Wrap EVERY public widget method in strict C++ `rawequal(self, w)` enforcement!
+    for k, fn in pairs(w) do
+        if type(k) == "string" and string.sub(k, 1, 1) ~= "_" and type(fn) == "function" then
+            local origFn = fn
+            w[k] = function(selfArg, ...)
+                assert(rawequal(selfArg, w),
+                    string.format("Dot '.' used instead of colon ':' on C++ widget method %s:%s(...)!", tostring(w._name or w._type), k))
+                return origFn(selfArg, ...)
+            end
+        end
+    end
+
+    if name then _G[name] = w end
+    table.insert(ALL_FRAMES, w)
+    return w
+end
+
+UIParent = NewWidget("Frame", "UIParent", nil)
+UIParent:SetSize(1600, 900)
+UIParent._points = { { point = "TOPLEFT", relTo = nil, relPoint = "TOPLEFT", x = 0, y = 0 } }
+Minimap = NewWidget("Frame", "Minimap", UIParent)
+Minimap:SetSize(140, 140)
+GameTooltip = NewWidget("GameTooltip", "GameTooltip", UIParent)
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, msg) table.insert(CHAT_LOG, msg) end }
+
+function CreateFrame(frameType, name, parent, template)
+    return NewWidget(frameType, name, parent or UIParent, template)
+end
+function RegisterStateDriver(btn, attr, drv) STATE_DRIVERS[btn] = drv end
+function UnregisterStateDriver(btn, attr) STATE_DRIVERS[btn] = nil end
+
+function FireEvent(ev, ...)
+    for _, f in ipairs(ALL_FRAMES) do
+        if f._events and f._events[ev] and type(f._scripts["OnEvent"]) == "function" then
+            f._scripts["OnEvent"](f, ev, ...)
+        end
+    end
+end
+
+-- 2D Bounding-Box Overlap Solver (Checks BOTH interactive sibling widgets AND sibling FontStrings!)
+function ResolveFrameRects(rootFrame)
+    local cache = {}
+    local visiting = {}
+
+    local function anchorCoord(rect, pt)
+        local l, t, r, b = rect.left, rect.top, rect.right, rect.bottom
+        local cx, cy = (l + r) * 0.5, (t + b) * 0.5
+        if pt == "TOPLEFT" then return l, t
+        elseif pt == "TOP" then return cx, t
+        elseif pt == "TOPRIGHT" then return r, t
+        elseif pt == "LEFT" then return l, cy
+        elseif pt == "CENTER" then return cx, cy
+        elseif pt == "RIGHT" then return r, cy
+        elseif pt == "BOTTOMLEFT" then return l, b
+        elseif pt == "BOTTOM" then return cx, b
+        elseif pt == "BOTTOMRIGHT" then return r, b
+        end
+        return cx, cy
+    end
+
+    local function solve(w)
+        if w == nil or w == UIParent then
+            return { left = 0, top = 0, right = 1600, bottom = 900 }
+        end
+        if cache[w] then return cache[w] end
+        if visiting[w] then
+            return { left = 0, top = 0, right = w._width or 100, bottom = w._height or 24 }
+        end
+        visiting[w] = true
+
+        local width = tonumber(w._width) or 100
+        local height = tonumber(w._height) or 24
+        local pts = w._points or {}
+        local left, top, right, bottom = nil, nil, nil, nil
+
+        for _, p in ipairs(pts) do
+            local refRect = solve(p.relTo or w._parent or UIParent)
+            local rx, ry = anchorCoord(refRect, p.relPoint)
+            local ax = rx + (tonumber(p.x) or 0)
+            local ay = ry - (tonumber(p.y) or 0)
+            local pt = p.point
+            if string.find(pt, "LEFT", 1, true) then left = ax
+            elseif string.find(pt, "RIGHT", 1, true) then right = ax
+            else left = ax - width * 0.5; right = ax + width * 0.5 end
+
+            if string.find(pt, "TOP", 1, true) then top = ay
+            elseif string.find(pt, "BOTTOM", 1, true) then bottom = ay
+            else top = ay - height * 0.5; bottom = ay + height * 0.5 end
+        end
+
+        if left and not right then right = left + width end
+        if right and not left then left = right - width end
+        if top and not bottom then bottom = top + height end
+        if bottom and not top then top = bottom - height end
+        if not left then left, right = 400, 400 + width end
+        if not top then top, bottom = 200, 200 + height end
+
+        local res = { left = left, top = top, right = right, bottom = bottom }
+        cache[w] = res
+        visiting[w] = nil
+        return res
+    end
+
+    local overlaps = {}
+    local function inspectParent(p)
+        local interactive = {}
+        for _, ch in ipairs(p._children or {}) do
+            if ch._shown and (ch._type == "Button" or ch._type == "CheckButton" or ch._type == "EditBox" or ch._type == "Slider") then
+                table.insert(interactive, ch)
+            end
+            if ch._shown then inspectParent(ch) end
+        end
+        for i = 1, #interactive do
+            for j = i + 1, #interactive do
+                local a, b = interactive[i], interactive[j]
+                local ra, rb = solve(a), solve(b)
+                local ix = math.min(ra.right, rb.right) - math.max(ra.left, rb.left)
+                local iy = math.min(ra.bottom, rb.bottom) - math.max(ra.top, rb.top)
+                if ix > 0.5 and iy > 0.5 then
+                    table.insert(overlaps, string.format("WIDGET %s <-> %s (%.1fx%.1f)",
+                        tostring(a._name or a._text or a._type), tostring(b._name or b._text or b._type), ix, iy))
+                end
+            end
+        end
+
+        local texts = {}
+        for _, rg in ipairs(p._regions or {}) do
+            if rg._shown and rg._type == "FontString" and (rg._text or "") ~= "" then
+                table.insert(texts, rg)
+            end
+        end
+        for i = 1, #texts do
+            for j = i + 1, #texts do
+                local a, b = texts[i], texts[j]
+                local ra, rb = solve(a), solve(b)
+                local ix = math.min(ra.right, rb.right) - math.max(ra.left, rb.left)
+                local iy = math.min(ra.bottom, rb.bottom) - math.max(ra.top, rb.top)
+                if ix > 0.5 and iy > 0.5 then
+                    table.insert(overlaps, string.format("TEXT '%s' <-> '%s' (%.1fx%.1f)",
+                        tostring(a._text), tostring(b._text), ix, iy))
+                end
+            end
+        end
+    end
+
+    solve(rootFrame)
+    inspectParent(rootFrame)
+    return overlaps
+end
+"""
+
+lua = LuaRuntime(unpack_returned_tuples=True)
+lua.execute(LUA_HARNESS)
+
+# Load TOC files in exact order
+ns_tbl = lua.table()
+load_fn = lua.eval("load or loadstring")
+toc_lines = (NEMESIS_ROOT / "ForeverNemesis.toc").read_text(encoding="utf-8").splitlines()
+loaded_files = []
+for raw in toc_lines:
+    line = raw.strip()
+    if not line or line.startswith("#"):
+        continue
+    fpath = NEMESIS_ROOT / line
+    check(fpath.exists(), f"TOC file missing: {fpath}")
+    chunk = load_fn(fpath.read_text(encoding="utf-8"), f"@{fpath.name}")
+    chunk("ForeverNemesis", ns_tbl)
+    loaded_files.append(fpath.name)
+
+check(loaded_files == ["IllusoryBiasHub.lua", "ForeverNemesisCore.lua", "ForeverNemesisUI.lua"], f"Unexpected TOC files: {loaded_files}")
+lua.execute('FireEvent("PLAYER_LOGIN"); FireEvent("PLAYER_ENTERING_WORLD")')
+check(len(lua.globals().FORBIDDEN_LOG) == 0, "Zero forbidden calls on startup")
+print("[PASS 1] Loaded all 3 TOC files cleanly with 0 forbidden calls & strict colon-method enforcement")
+
+# ============================================================================
+# SCENARIO 1: PvP Death via C_DeathRecap (`PLAYER_DEAD` -> 0.40s & 1.25s)
+# ============================================================================
+lua.execute(r"""
+STATE.units.nameplate3 = {
+    exists = true, isPlayer = true, name = "Gankzilla", realm = "Forever",
+    guid = "Player-16001-00AABBCC", classLoc = "Rogue", classFile = "ROGUE",
+    raceLoc = "Undead", raceFile = "Scourge", sex = 2, level = 60,
+    faction = "Horde", guild = "Deathstalkers", guildRank = "Assassin",
+    pvpRank = 9, pvpRankName = "Centurion",
+    hp = 4410, maxHP = 4410, powerType = 3, powerTok = "ENERGY", power = 100, maxPower = 100,
+    enemy = true, dead = false, combat = true, targetUnit = "player",
+}
+FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate3")
+
+STATE.isDead = true
+STATE.recapEvents = {
+    { timestamp = 1001.0, sourceGUID = "Player-16001-00AABBCC", sourceName = "Gankzilla", spellName = "Cheap Shot", amount = 0, critical = false },
+    { timestamp = 1002.5, sourceGUID = "Player-16001-00AABBCC", sourceName = "Gankzilla", spellName = "Ambush", amount = 1540, critical = true, tombstone = true },
+}
+FireEvent("PLAYER_DEAD")
+AdvanceTime(0.45) -- fires 0.40s recap check
+AdvanceTime(1.00) -- fires 1.25s recap check (MUST NOT double-count!)
+STATE.isDead = false
+""")
+
+gank = lua.eval('ForeverNemesisDB.killers["gankzilla"]')
+check(gank is not None, "Gankzilla must be recorded in ForeverNemesisDB.killers")
+check(int(gank.deathsTo) == 1 and int(gank.deathsToPlayer) == 1, f"deathsTo must be 1 (no double count!), got {gank.deathsTo}")
+check(gank.classFile == "ROGUE" and gank.raceLoc == "Undead", f"Class/Race mismatch: {gank.classFile}/{gank.raceLoc}")
+check(gank.guildName == "Deathstalkers", f"Guild mismatch: {gank.guildName}")
+check(gank.pvpRankName == "Centurion", f"PvP Rank mismatch: {gank.pvpRankName}")
+check(int(gank.maxHP) == 4410, f"maxHP mismatch: {gank.maxHP}")
+check(gank.lastKillingSpell == "Ambush" and int(gank.lastKillingAmount) == 1540 and bool(gank.lastKillingCrit) is True,
+      f"Killing blow mismatch: {gank.lastKillingSpell} / {gank.lastKillingAmount}")
+check(gank.lastZone == "Stranglethorn Vale" and abs(float(gank.lastX) - 38.4) < 0.05 and abs(float(gank.lastY) - 71.2) < 0.05,
+      f"Zone/coords mismatch: {gank.lastZone} ({gank.lastX}, {gank.lastY})")
+print("[PASS 2] Scenario 1: PvP Death via C_DeathRecap recorded all pulled character stats & KB with 0 double-counting")
+
+# ============================================================================
+# SCENARIO 2: Fallback 12s Hostile Engagement + Self-Damage Suicide Exclusion
+# ============================================================================
+lua.execute(r"""
+AdvanceTime(5.0)
+STATE.units.nameplate3 = nil
+-- 2A: Self-damage suicide (Life Tap / Hellfire + Fall damage, no hostile player) -> MUST NOT record player as enemy killer!
+STATE.recentHostiles = {}
+ForeverNemesis.recentHostiles = {}
+STATE.recapEvents = {
+    { timestamp = 1010.0, sourceGUID = "Player-16001-00000001", sourceName = "Kenny", spellName = "Hellfire", amount = 850, critical = false },
+}
+STATE.isDead = true
+FireEvent("PLAYER_DEAD")
+AdvanceTime(1.5)
+STATE.isDead = false
+""")
+check(lua.eval('ForeverNemesisDB.killers["kenny"]') is None, "Self-damage suicide MUST NOT record self as an enemy killer!")
+
+lua.execute(r"""
+AdvanceTime(5.0)
+-- 2B: Enemy Warlock "Shadowhex" targets player in combat 2s before cliff fall death (no Player- GUID in DeathRecap)
+STATE.units.nameplate1 = {
+    exists = true, isPlayer = true, name = "Shadowhex", realm = "Forever",
+    guid = "Player-16001-00DDEEFF", classLoc = "Warlock", classFile = "WARLOCK",
+    raceLoc = "Orc", raceFile = "Orc", sex = 3, level = -1, -- ?? Skull level test!
+    faction = "Horde", guild = "Burning Blade", guildRank = "Warlord",
+    pvpRank = 11, pvpRankName = "Lieutenant General",
+    hp = 100, maxHP = 100, -- secret/percentage health -> maxHP should gracefully stay unset (< 101)
+    enemy = true, dead = false, combat = true, targetUnit = "player",
+}
+FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate1")
+AdvanceTime(2.0)
+STATE.recapEvents = {
+    { timestamp = 1020.0, environmentalType = "Falling", amount = 3900 },
+}
+STATE.isDead = true
+FireEvent("PLAYER_DEAD")
+AdvanceTime(1.5)
+STATE.isDead = false
+STATE.units.nameplate1 = nil
+""")
+shex = lua.eval('ForeverNemesisDB.killers["shadowhex"]')
+check(shex is not None and int(shex.deathsTo) == 1, "Fallback 12s Hostile Engagement must attribute death to Shadowhex!")
+check(bool(shex.isSkullLevel) is True and int(shex.level) == -1, "Skull (-1) level must be tracked cleanly")
+print("[PASS 3] Scenario 2: Fallback Hostile Attribution + Self-Suicide Exclusion + ?? Skull Level verified")
+
+# ============================================================================
+# SCENARIO 3: Slash Families (/nemesis, /vengeance, /vengance, /fv) + Manual Hit List
+#             + 6-Layer NPCScan Auto-Scanner + 3D PlayerModel + Live Upgrade + Combat Safety
+# ============================================================================
+for alias_idx, expected_slash in enumerate(["/nemesis", "/fn", "/forevernemesis", "/vengeance", "/vengance", "/fv", "/forevervengeance", "/forevervengance"], 1):
+    val = lua.eval(f"SLASH_FOREVERNEMESIS{alias_idx}")
+    check(val == expected_slash, f"Missing slash alias {expected_slash}, got {val}")
+
+# Add Gankzilla via /vengance (user's exact spelling!) and test stealthed nearby emote -> live 3D upgrade on target!
+lua.execute(r"""
+SlashCmdList["FOREVERNEMESIS"]("add Gankzilla STV ridge camper")
+SlashCmdList["FOREVERNEMESIS"]("on")
+""")
+check(bool(lua.eval('ForeverNemesisDB.watchlist["gankzilla"] ~= nil and ForeverNemesisDB.watchlist["gankzilla"].enabled == true')),
+      "Gankzilla must be on active watchlist")
+check(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].note') == "STV ridge camper", "Custom note must be stored")
+
+# Layer 5: Stealthed nearby emote (no unit token yet -> fallback crest shown, alert pops, /targetexact pre-armed!)
+lua.execute(r"""
+SOUNDS_PLAYED = {}
+FireEvent("CHAT_MSG_TEXT_EMOTE", "Gankzillaackle laughs wickedly at you.", "Gankzilla-Forever", "", "", "Gankzilla", "", 0, 0, "", 0, 1, "Player-16001-00AABBCC")
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame and ForeverNemesisAlertFrame:IsShown()")), "Alert popup must show on nearby emote sighting!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].sightings')) == 1, "Sightings must increment to 1")
+check(len(lua.globals().SOUNDS_PLAYED) == 1, "NPCScan alert sound must play once")
+check(bool(lua.eval("ForeverNemesisAlertFrame.modelBox.fallbackIcon:IsShown() and not ForeverNemesisAlertFrame.modelBox.model:IsShown()")),
+      "Stealthed emote sighting with no unit token must show clean class crest fallback")
+check(lua.eval('ForeverNemesisTargetSecureBtn and ForeverNemesisTargetSecureBtn:GetAttribute("macrotext")') == "/targetexact Gankzilla",
+      "UIParent secure overlay must pre-arm '/targetexact Gankzilla'")
+check(int(lua.eval("ForeverNemesisTargetSecureBtn:GetFrameLevel()")) >= int(lua.eval("ForeverNemesisAlertFrame:GetFrameLevel()")) + 30,
+      "ForeverNemesisTargetSecureBtn FrameLevel must sit >= alertFrame + 30")
+
+# Anti-spam 45s cooldown + LIVE 3D PlayerModel upgrade when player targets Gankzilla 3s later!
+lua.execute(r"""
+AdvanceTime(3.0)
+STATE.units.target = {
+    exists = true, isPlayer = true, name = "Gankzilla", realm = "Forever",
+    guid = "Player-16001-00AABBCC", classLoc = "Rogue", classFile = "ROGUE",
+    raceLoc = "Undead", raceFile = "Scourge", sex = 2, level = 60,
+    faction = "Horde", guild = "Deathstalkers", guildRank = "Assassin",
+    pvpRank = 9, pvpRankName = "Centurion",
+    hp = 4120, maxHP = 4410, powerType = 3, powerTok = "ENERGY", power = 80, maxPower = 100,
+    enemy = true, dead = false, combat = false,
+}
+FireEvent("PLAYER_TARGET_CHANGED")
+""")
+check(int(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].sightings')) == 1, "45s cooldown must prevent sighting spam")
+check(len(lua.globals().SOUNDS_PLAYED) == 1, "45s cooldown must prevent duplicate sound spam")
+check(bool(lua.eval('ForeverNemesisAlertFrame.modelBox.model:IsShown() and ForeverNemesisAlertFrame.modelBox.model._unitSet == "target"')),
+      "Targeting Nemesis while alert is open MUST live-upgrade PlayerModel:SetUnit('target')!")
+
+# Combat Lockdown safety: enter combat -> [X] closes ForeverNemesisAlertFrame with 0 ADDON_ACTION_BLOCKED, and combat end cleans up secure overlay!
+lua.execute(r"""
+STATE.inCombat = true
+FireEvent("PLAYER_REGEN_DISABLED")
+ForeverNemesisAlertFrame.closeBtn:Click()
+""")
+check(bool(lua.eval("not ForeverNemesisAlertFrame:IsShown()")), "AlertFrame [X] must close cleanly mid-combat!")
+check(len(lua.globals().BLOCKED_LOG) == 0, f"0 ADDON_ACTION_BLOCKED allowed in combat, got: {dict(lua.globals().BLOCKED_LOG)}")
+lua.execute(r"""
+STATE.inCombat = false
+FireEvent("PLAYER_REGEN_ENABLED")
+""")
+check(bool(lua.eval("not ForeverNemesisTargetSecureBtn:IsShown()")), "Secure overlay must be disarmed & hidden after mid-combat close!")
+check(lua.eval("STATE_DRIVERS[ForeverNemesisTargetSecureBtn]") is None, "Visibility state driver must be unregistered on close (ERR-107)!")
+
+# Scanner OFF dormancy test: advance past 45s cooldown, turn Scanner OFF -> nameplate/mouseover MUST NOT pop alert!
+lua.execute(r"""
+AdvanceTime(60.0)
+SlashCmdList["FOREVERNEMESIS"]("off")
+STATE.units.nameplate5 = STATE.units.target
+FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate5")
+FireEvent("UPDATE_MOUSEOVER_UNIT")
+""")
+check(bool(lua.eval("not ForeverNemesisAlertFrame:IsShown()")), "When Scanner is OFF, detections MUST NOT pop alert!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].sightings')) == 1, "When Scanner is OFF, sightings MUST NOT increment!")
+
+# Turn Scanner back ON -> immediate sweep spots Gankzilla on target/nameplate5!
+lua.execute('SlashCmdList["FOREVERNEMESIS"]("on")')
+check(bool(lua.eval("ForeverNemesisAlertFrame:IsShown()")), "Turning Scanner ON with Nemesis visible must immediately pop 3D Alert!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].sightings')) == 2, "Sightings must increment to 2 after 45s cooldown elapsed")
+print("[PASS 4] Scenario 3: Both Slash Families, 6-Layer Scanner, Live 3D PlayerModel, /targetexact Overlay & Combat Close verified")
+
+# ============================================================================
+# SCENARIO 4: Revenge Kills (CHAT_MSG_COMBAT_HONOR_GAIN + 60s Deduplication)
+# ============================================================================
+lua.execute(r"""
+FireEvent("CHAT_MSG_COMBAT_HONOR_GAIN", "Gankzilla dies, honorable kill Rank: Centurion (Estimated Honor Points: 198)")
+-- Immediate corpse target within same fight MUST NOT double-count due to 60s per-victim dedupe!
+STATE.units.target.dead = true
+STATE.units.target.hp = 0
+FireEvent("UNIT_FLAGS", "target")
+""")
+check(int(lua.eval('ForeverNemesisDB.killers["gankzilla"].revengeKills')) == 1,
+      "Revenge kill must increment to 1 and deduplicate corpse + honor message within 60s!")
+print("[PASS 5] Scenario 4: Revenge Kills & 60s Per-Victim Deduplication verified")
+
+# ============================================================================
+# SCENARIO 5: 2D Sibling Bounding-Box Overlap Verification Across ALL Windows & Themes
+# ============================================================================
+lua.execute(r"""
+STATE.units.target.dead = false
+STATE.units.target.hp = 4410
+ForeverNemesis:TriggerTestPreview()
+ForeverNemesis:ToggleMainUI(1)
+ForeverNemesis:ShowGuide(1)
+ForeverNemesis:RefreshPillFrame()
+""")
+
+for theme_name in ("navy", "wow"):
+    lua.execute(f'ForeverNemesis:GetSettings().theme = "{theme_name}"; ForeverNemesis:RefreshAllUI()')
+
+    for tab_idx in (1, 2, 3):
+        lua.execute(f"ForeverNemesis:ToggleMainUI({tab_idx})")
+        ov_main = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisFrame)").values()]
+        check(len(ov_main) == 0, f"2D Overlap in ForeverNemesisFrame Tab {tab_idx} ({theme_name}): {ov_main}")
+
+    ov_alert = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisAlertFrame)").values()]
+    check(len(ov_alert) == 0, f"2D Overlap in ForeverNemesisAlertFrame ({theme_name}): {ov_alert}")
+
+    for step_idx in (1, 2, 3, 4):
+        lua.execute(f"ForeverNemesis:ShowGuide({step_idx})")
+        ov_guide = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisGuideFrame)").values()]
+        check(len(ov_guide) == 0, f"2D Overlap in ForeverNemesisGuideFrame Step {step_idx} ({theme_name}): {ov_guide}")
+
+    ov_pill = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisPillFrame)").values()]
+    check(len(ov_pill) == 0, f"2D Overlap in ForeverNemesisPillFrame ({theme_name}): {ov_pill}")
+
+# Verify FU-117 rule: ForeverNemesis registered in IllusoryBiasHub.addons, NOT in IllusoryBiasHub.matrixCards!
+check(bool(lua.eval('_G.IllusoryBiasHub and _G.IllusoryBiasHub.addons and _G.IllusoryBiasHub.addons["ForeverNemesis"] ~= nil')),
+      "ForeverNemesis must be registered in IllusoryBiasHub.addons")
+check(bool(lua.eval('not (_G.IllusoryBiasHub and _G.IllusoryBiasHub.matrixCards and _G.IllusoryBiasHub.matrixCards["forevernemesis"])')),
+      "FU-117 rule: ForeverNemesis MUST NOT register a Spreadsheet Matrix card!")
+
+print("[PASS 6] Scenario 5: 0 2D sibling widget/text overlaps across ALL 4 windows, 3 tabs, 4 guide steps & BOTH themes!")
+
+# ============================================================================
+# SCENARIO 6: Interface 16001 Secret-Value Torture Test + Remaining Scanner Layers
+# ============================================================================
+lua.execute(r"""
+local secretStr = { __secret = true }
+local secretNum = { __secret = true }
+STATE.units.mouseover = {
+    exists = true, isPlayer = true, name = secretStr, realm = secretStr,
+    guid = secretStr, classLoc = secretStr, classFile = secretStr,
+    hp = secretNum, maxHP = secretNum,
+}
+FireEvent("UPDATE_MOUSEOVER_UNIT")
+FireEvent("CHAT_MSG_COMBAT_HONOR_GAIN", secretStr)
+FireEvent("CHAT_MSG_TEXT_EMOTE", secretStr, secretStr, "", "", secretStr, "", 0, 0, "", 0, 1, secretStr)
+STATE.units.mouseover = nil
+
+SlashCmdList["FOREVERNEMESIS"]("add Frostmage Hillsbrad ganker")
+AdvanceTime(60.0)
+STATE.units.softenemy = {
+    exists = true, isPlayer = true, name = "Frostmage", realm = "Forever",
+    guid = "Player-16001-00778899", classLoc = "Mage", classFile = "MAGE",
+    raceLoc = "Gnome", raceFile = "Gnome", sex = 3, level = 58,
+    faction = "Alliance", enemy = true, hp = secretNum, maxHP = secretNum,
+}
+FireEvent("PLAYER_SOFT_ENEMY_CHANGED")
+""")
+check(int(lua.eval('ForeverNemesisDB.watchlist["frostmage"].sightings')) == 1,
+      "Layer 5 PLAYER_SOFT_ENEMY_CHANGED must detect watched target even when HP is secret!")
+check("-- HP" in str(lua.eval("ForeverNemesisAlertFrame.statFS:GetText()")),
+      "Secret HP must gracefully display '-- HP' without error!")
+
+lua.execute(r"""
+AdvanceTime(60.0)
+STATE.units.softenemy = nil
+STATE.units.party1 = { exists = true, isPlayer = true, name = "Stan", guid = "Player-16001-00000002", targetUnit = "enemyMage" }
+STATE.units.enemyMage = {
+    exists = true, isPlayer = true, name = "Frostmage", realm = "Forever",
+    guid = "Player-16001-00778899", classLoc = "Mage", classFile = "MAGE",
+    raceLoc = "Gnome", raceFile = "Gnome", sex = 3, level = 58,
+    faction = "Alliance", enemy = true, hp = 2900, maxHP = 2900,
+}
+FireEvent("UNIT_TARGET", "party1")
+""")
+check(int(lua.eval('ForeverNemesisDB.watchlist["frostmage"].sightings')) == 2,
+      "Layer 4 UNIT_TARGET ('party1target') must detect watched character!")
+
+lua.execute(r"""
+AdvanceTime(60.0)
+STATE.units.party1 = nil
+STATE.units.enemyMage = nil
+FireEvent("CHAT_MSG_ADDON", "FNEM", "SIGHT|Frostmage|MAGE|58|Hillsbrad Foothills|1424|52.3|44.8", "PARTY", "Kyle-Forever")
+ForeverNemesisAlertFrame.pinBtn:Click()
+""")
+check(int(lua.eval('ForeverNemesisDB.watchlist["frostmage"].sightings')) == 3,
+      "Layer 6 FNEM Party Sighting Relay must detect watched character!")
+check(lua.eval("LAST_WAYPOINT and LAST_WAYPOINT.mapID") == 1424 and bool(lua.eval("LAST_SUPERTRACK")) is True,
+      "[Pin Spot] must drop & supertrack Blizzard User Waypoint at sighting coordinates!")
+
+lua.execute(r"""
+ForeverNemesis:ToggleMainUI(1)
+for _ = 1, 5 do ForeverNemesisFrame.tab1Pane.sortBtn:Click() end
+ForeverNemesis.selectedDossierKey = "gankzilla"
+ForeverNemesis:RefreshMainFrame()
+ForeverNemesisFrame.dossierPane.noteBox:SetText("Camped Nesingwary bridge")
+ForeverNemesisFrame.dossierPane.saveNoteBtn:Click()
+""")
+check(lua.eval('ForeverNemesisDB.watchlist["gankzilla"].note') == "Camped Nesingwary bridge",
+      "Dossier note editor must persist updated custom note!")
+
+we_host = lua.eval('{ Brand = "IllusoryBias", RegisterSuiteModule = function(self, id, desc) self._reg = desc end }')
+chunk_core = load_fn((NEMESIS_ROOT / "ForeverNemesisCore.lua").read_text(encoding="utf-8"), "@ForeverNemesisCore.lua")
+chunk_core("WOWEngine_ForeverNemesis", we_host)
+check(lua.eval("ForeverNemesis.wowEngineNS ~= nil"), "Zero-conflict bridge must attach WOWEngine cleanly when standalone is already loaded!")
+
+check(len(lua.globals().FORBIDDEN_LOG) == 0, f"ADDON_ACTION_FORBIDDEN triggered: {dict(lua.globals().FORBIDDEN_LOG)}")
+check(len(lua.globals().BLOCKED_LOG) == 0, f"ADDON_ACTION_BLOCKED triggered: {dict(lua.globals().BLOCKED_LOG)}")
+print("[PASS 7] Scenario 6: Secret-Value Torture Test, All 6 Scanner Layers, Waypoint Pinning & Zero-Conflict Bridge verified!")
+print(f"\nALL {PASS_COUNT}/{PASS_COUNT} FOREVERNEMESIS v1.0.0 ASSERTIONS PASSED 100% GREEN!")

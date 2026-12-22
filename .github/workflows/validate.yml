@@ -1,0 +1,62 @@
+name: ForeverNemesis Lua Syntax & Interface 16001 TOS CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify WoW Forever-only TOC (Interface 16001)
+        shell: bash
+        run: |
+          if ! grep -Eq "^## Interface:\s*16001\s*$" ForeverNemesis.toc; then
+            echo "ERROR: ForeverNemesis.toc must declare strictly '## Interface: 16001'"
+            exit 1
+          fi
+          if grep -Eiq "^## Interface-(Mainline|Classic|Vanilla|BCC|TBC|Wrath|Cata|Mists):" ForeverNemesis.toc; then
+            echo "ERROR: Non-Forever flavor Interface headers are not allowed"
+            exit 1
+          fi
+
+      - name: Install Lua 5.1 & Python 3.11
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+
+      - name: Compile all Lua files with luac5.1 & verify Interface 16001 TOS gates
+        shell: bash
+        run: |
+          for f in *.lua; do
+            echo "Validating $f..."
+            luac5.1 -p "$f"
+          done
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+
+          forbidden = [
+              r"\bCOMBAT_LOG_EVENT_UNFILTERED\b",
+              r"\bCOMBAT_LOG_EVENT\b",
+              r"\bCombatLogGetCurrentEventInfo\b",
+              r"\bC_CombatLog\b",
+              r"\bRunScript\s*\(",
+              r"\bSendMail\s*\(",
+              r"\bTargetUnit\s*\(",
+              r"\bCastSpellByName\s*\(",
+              r"\bCastSpellByID\s*\(",
+          ]
+          for p in sorted(Path(".").glob("*.lua")):
+              lines = [ln.split("--", 1)[0] for ln in p.read_text(encoding="utf-8").splitlines()]
+              stripped = "\n".join(lines)
+              for pat in forbidden:
+                  if re.search(pat, stripped):
+                      print(f"ERROR: Forbidden API pattern {pat} in {p}")
+                      sys.exit(1)
+          print("OK: All ForeverNemesis Lua files passed luac5.1 & Interface 16001 TOS checks.")
+          PY

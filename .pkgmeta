@@ -1,0 +1,20 @@
+package-as: ForeverNemesis
+enable-toc-creation: no
+
+ignore:
+  - .github
+  - .github/*
+  - .gitignore
+  - README.md
+  - CHANGELOG.md
+  - CURSEFORGE_PAGE_COPY.md
+  - LAUNCH_READY.md
+  - LAUNCH_COPY.md
+  - branding
+  - branding/*
+  - docs
+  - docs/*
+  - promo
+  - promo/*
+  - tests
+  - tests/*
