@@ -844,6 +844,24 @@ for theme_name in ("navy", "wow"):
     ov_pill = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisPillFrame)").values()]
     check(len(ov_pill) == 0, f"2D Overlap in ForeverNemesisPillFrame ({theme_name}): {ov_pill}")
 
+# Verify FU-124 Questie Journey Standard WoW theme & Right-Edge Vertical Icon Side-Tabs in ForeverNemesis v1.0.1
+check(lua.eval("ForeverNemesis.VERSION") == "1.0.1", "ForeverNemesis.VERSION must be 1.0.1")
+lua.execute('ForeverNemesis:GetSettings().theme = "wow"; ForeverNemesis:ToggleMainUI(1); ForeverNemesis:RefreshAllUI()')
+check(int(lua.eval("ForeverNemesisFrame.leftPane._backdrop.edgeSize")) == 1, "Left split-pane must use crisp 1px Questie border in wow theme")
+check(bool(lua.eval("ForeverNemesisFrame.tab1Btn._fnQuestieSkin and ForeverNemesisFrame.tab1Btn._fnQuestieSkin.bg:IsShown()")),
+      "Top folder tab 1 must show Questie custom skin in wow theme")
+check(bool(lua.eval("not ForeverNemesisFrame.tab1Btn._fnQuestieSkin.bBot:IsShown()")),
+      "Active top folder tab 1 must have open bottom border in wow theme")
+check(int(lua.eval("#ForeverNemesisFrame.sideTabs")) == 3, "ForeverNemesisFrame must attach 3 right-edge vertical icon book-tabs")
+lua.execute("ForeverNemesisSideTab2:Click()")
+check(int(lua.eval("ForeverNemesisFrame._activeTab")) == 2, "Clicking ForeverNemesisSideTab2 must switch _activeTab to 2")
+check(bool(lua.eval("ForeverNemesisSideTab2.glowEdges[1]:IsShown() and not ForeverNemesisSideTab1.glowEdges[1]:IsShown()")),
+      "Active side-tab 2 must display 2px glowing gold inner border while inactive side-tab 1 hides glow")
+lua.execute("ForeverNemesisSideTab3:GetScript('OnEnter')(ForeverNemesisSideTab3); ForeverNemesisSideTab3:GetScript('OnLeave')(ForeverNemesisSideTab3)")
+lua.execute('ForeverNemesis:GetSettings().theme = "navy"; ForeverNemesis:RefreshAllUI()')
+check(bool(lua.eval("not ForeverNemesisFrame.tab1Btn._fnQuestieSkin.bg:IsShown()")),
+      "Switching back to navy theme must cleanly hide Questie skin and restore native slices")
+
 # Verify FU-117 rule: ForeverNemesis registered in IllusoryBiasHub.addons, NOT in IllusoryBiasHub.matrixCards!
 check(bool(lua.eval('_G.IllusoryBiasHub and _G.IllusoryBiasHub.addons and _G.IllusoryBiasHub.addons["ForeverNemesis"] ~= nil')),
       "ForeverNemesis must be registered in IllusoryBiasHub.addons")

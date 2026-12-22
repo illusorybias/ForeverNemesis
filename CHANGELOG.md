@@ -1,5 +1,12 @@
 # Changelog — ForeverNemesis
 
+## [1.0.1] - 2026-12-22
+
+### Changed
+- **Questie Journey-Grade `Standard WoW` Theme Overhaul (`ForeverNemesisUI.lua`):**
+  - Upgraded `Standard WoW` (`wow`) theme to warm charcoal-umber `#16120E` outer frame + `#94754A` antique bronze-gold border, `#201912` header bar with `1px` `#6E5636` bottom bronze hairline divider, and razor-sharp `1px`-bordered `#100D0A` deep espresso split-panes (`#59472F`).
+  - Added Questie-style `1px` custom button skinning in `Standard WoW` mode (top folder tabs with open bottom & `2px` gold top bar, `#591616` dark-crimson primary CTAs with `#8C6E42` antique-gold borders, `#2C2515` + `#E6C245` active gold chips, `#1D1712` dark-umber secondary buttons, and clean restoration on `IllusoryBias Navy & Gold`), **Right-Edge Vertical Icon Book-Tabs** (`Kill Ledger`, `Tracked Hit List`, `Settings & Audio`) with `2px` glowing gold inner frames, warm golden-amber selected nemesis row highlighting, and live `WOWEngineDB.uiTheme` / `NS.Theme` synchronization.
+
 ## [1.0.0] - 2026-12-22
 
 ### Added
