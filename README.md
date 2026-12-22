@@ -1,4 +1,4 @@
-# ForeverNemesis (`v1.0.1.01`) — PvP Kill Ledger & 3D Character Auto-Scanner
+# ForeverNemesis (`v1.0.1.02`) — PvP Kill Ledger & 3D Character Auto-Scanner
 
 Built exclusively for **World of Warcraft: Forever (`1.60.1` / `Interface 16001`)** by **IllusoryBias**.
 
@@ -12,7 +12,7 @@ Built exclusively for **World of Warcraft: Forever (`1.60.1` / `Interface 16001`
 - **Manual Hit List & 6-Layer NPCScan-Style Character Auto-Scanner (`0.00 ms` When OFF):**
   - Add any character manually (`+ Add Nemesis`, `+ Add Target`, 1-click `[+]` on any Kill Ledger row, or `/nemesis add <Name>`).
   - Toggle the **6-Layer Auto-Scanner** ON or OFF in 1 click via the compact draggable **Status Pill**, header toggle, minimap button, or `/nemesis on|off|toggle`.
-  - Actively scans **Nameplates**, **Mouseover**, **Target**, **Party/Raid Targets**, **Soft-Enemy**, **Nearby Emotes/Speech** (catching stealthed enemy Rogues/Druids emoting nearby!), and optional **Party Sighting Relays**.
+  - Actively scans **Nameplates** (`UNIT_NAME_UPDATE` + `0.45s` hands-free sweep), **Teammate & Nameplate `*target` Tokens** (`raid1target..40target`, `party1target..4target`, `nameplate1target..40target`), **Battleground Flag/Objective System Announcements & BG Scoreboard Presence Radar**, **Opt-In 45-yd Forward Cone (`SoftTargetEnemy`)**, **Mouseover**, **Target / Focus**, **Nearby Emotes/Speech** (catching stealthed enemy Rogues/Druids emoting nearby!), and optional **Party Sighting Relays**.
 - **NPCScan-Style 3D Character Model & Live Pulled Stats Alert Card:**
   - Displays a rotatable 3D **`PlayerModel`** viewport (with live upgrade the instant a unit token enters range) alongside every pullable character stat: **Name-Realm**, **Class**, **Race**, **Gender**, **Level / `??` Skull**, **Guild & Guild Rank**, **PvP Honor Rank**, **HP & Power**, **Range Band**, **Zone & Coordinates**, and **Killed You / Revenge Score**.
   - Includes an out-of-combat **`/targetexact <Name>`** 1-click button (`UIParent`-parented `SecureActionButtonTemplate` overlay — `0` `Secure*` children inside `ForeverNemesisAlertFrame` so `[X]` / `ESC` closes cleanly even mid-combat!) and **`[Pin Spot]`** waypoint integration (`WOWEngine`, `TomTom`, or Blizzard User Waypoints).
@@ -28,6 +28,7 @@ Built exclusively for **World of Warcraft: Forever (`1.60.1` / `Interface 16001`
 | `/nemesis add <Name> [Note]` | Add a character to your Auto-Scanner Hit List (or `/nemesis add target`) |
 | `/nemesis remove <Name>` | Remove a character from your Auto-Scanner Hit List |
 | `/nemesis on` / `off` / `toggle` | Turn the 6-Layer NPCScan Auto-Scanner ON or OFF |
+| `/nemesis cone` (`on` / `off`) | Toggle opt-in 45-yd Forward Cone Radar (`SoftTargetEnemy`) |
 | `/nemesis test` | Preview the 3D Character Model & Live Stats Alert Popup anywhere |
 | `/nemesis pill` | Show or hide the compact on-screen Scanner Status Pill |
 | `/nemesis guide` | Open the 4-Step Interactive In-Game Tutorial |

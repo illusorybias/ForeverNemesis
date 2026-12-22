@@ -50,9 +50,12 @@ FORBIDDEN_LOG = {}
 BLOCKED_LOG = {}
 CHAT_LOG = {}
 SOUNDS_PLAYED = {}
+RAID_WARNINGS = {}
+CVAR_WRITES = {}
 STATE_DRIVERS = {}
 ALL_FRAMES = {}
 TIMERS = {}
+_G.UNKNOWNOBJECT = "Unknown"
 
 local FORBIDDEN_EVENTS = {
     ["COMBAT_LOG_EVENT_UNFILTERED"] = true,
@@ -64,7 +67,17 @@ STATE = {
     nowMono = 1000.0,
     inCombat = false,
     isDead = false,
+    inGroup = false,
+    inRaid = false,
+    inInstance = false,
+    instanceType = "none",
     cvarKeyDown = true,
+    cvars = {
+        nameplateShowEnemies = "1",
+        nameplateShowFriends = "0",
+        SoftTargetEnemy = "0",
+    },
+    bgScores = {},
     zone = "Stranglethorn Vale",
     subZone = "Nesingwary's Expedition",
     mapID = 1434,
@@ -88,8 +101,21 @@ function issecretvalue(v) return type(v) == "table" and v.__secret == true end
 function time() return STATE.nowWall end
 function GetTime() return STATE.nowMono end
 function InCombatLockdown() return STATE.inCombat == true end
-function IsInGroup() return false end
-function IsInRaid() return false end
+function IsInGroup() return STATE.inGroup == true or STATE.inRaid == true end
+function IsInRaid() return STATE.inRaid == true end
+function IsInInstance() return STATE.inInstance == true, STATE.instanceType or "none" end
+function RequestBattlefieldScoreData() STATE.bgScoreRequested = (STATE.bgScoreRequested or 0) + 1 end
+function GetNumBattlefieldScores() return #(STATE.bgScores or {}) end
+function GetBattlefieldScore(idx)
+    local row = STATE.bgScores and STATE.bgScores[idx]
+    if not row then return nil end
+    return row.name, row.kb or 0, row.hk or 0, row.deaths or 0, row.honor or 0,
+        row.faction, row.rank or 0, row.raceLoc, row.classLoc, row.classFile
+end
+RaidWarningFrame = {}
+function RaidNotice_AddMessage(_, msg, colorInfo)
+    table.insert(RAID_WARNINGS, { text = tostring(msg or ""), color = colorInfo })
+end
 function GetRealZoneText() return STATE.zone end
 function GetZoneText() return STATE.zone end
 function GetSubZoneText() return STATE.subZone end
@@ -97,13 +123,20 @@ function GetCursorPosition() return 500, 500 end
 
 function GetCVarBool(k)
     if k == "ActionButtonUseKeyDown" then return STATE.cvarKeyDown end
-    return false
+    local v = STATE.cvars and STATE.cvars[k]
+    return v == "1" or v == "true"
 end
 function GetCVar(k)
     if k == "ActionButtonUseKeyDown" then return STATE.cvarKeyDown and "1" or "0" end
+    if STATE.cvars and STATE.cvars[k] ~= nil then return tostring(STATE.cvars[k]) end
     return "0"
 end
-C_CVar = { GetCVarBool = GetCVarBool }
+function SetCVar(k, v)
+    STATE.cvars = STATE.cvars or {}
+    STATE.cvars[k] = tostring(v)
+    table.insert(CVAR_WRITES, { key = k, val = tostring(v), inCombat = STATE.inCombat == true })
+end
+C_CVar = { GetCVar = GetCVar, GetCVarBool = GetCVarBool, SetCVar = SetCVar }
 
 function PlaySound(id) table.insert(SOUNDS_PLAYED, id) end
 
@@ -218,27 +251,51 @@ C_ChatInfo = {
 }
 C_Timer = {
     After = function(sec, fn)
-        table.insert(TIMERS, { due = STATE.nowMono + (tonumber(sec) or 0), fn = fn })
+        table.insert(TIMERS, { due = STATE.nowMono + (tonumber(sec) or 0), fn = fn, cancelled = false })
+    end,
+    NewTicker = function(sec, fn)
+        local interval = math.max(0.05, tonumber(sec) or 0.45)
+        local entry = {
+            due = STATE.nowMono + interval,
+            interval = interval,
+            fn = fn,
+            cancelled = false,
+            Cancel = function(selfT) selfT.cancelled = true end,
+            IsCancelled = function(selfT) return selfT.cancelled == true end,
+        }
+        table.insert(TIMERS, entry)
+        return entry
     end,
 }
 
 function AdvanceTime(dt)
-    STATE.nowMono = STATE.nowMono + dt
+    local targetTime = STATE.nowMono + dt
     STATE.nowWall = STATE.nowWall + math.floor(dt)
     local guard = 0
-    while guard < 100 do
+    while guard < 1500 do
         guard = guard + 1
+        for i = #TIMERS, 1, -1 do
+            if TIMERS[i].cancelled then table.remove(TIMERS, i) end
+        end
         local nextIdx, bestDue = nil, nil
         for i, t in ipairs(TIMERS) do
-            if t.due <= STATE.nowMono + 0.0001 and (not bestDue or t.due < bestDue) then
+            if (not t.cancelled) and t.due <= targetTime + 0.0001 and (not bestDue or t.due < bestDue) then
                 bestDue = t.due
                 nextIdx = i
             end
         end
         if not nextIdx then break end
-        local item = table.remove(TIMERS, nextIdx)
-        item.fn()
+        local item = TIMERS[nextIdx]
+        STATE.nowMono = item.due
+        if item.interval then
+            item.due = item.due + item.interval
+            item.fn(item)
+        else
+            table.remove(TIMERS, nextIdx)
+            item.fn()
+        end
     end
+    STATE.nowMono = targetTime
 end
 
 -- Strict C++ Widget Simulator with `rawequal(self, w)` Dot-vs-Colon Trap & Combat Lockdown Protection!
@@ -799,10 +856,10 @@ FireEvent("PLAYER_REGEN_ENABLED")
 check(bool(lua.eval("not ForeverNemesisTargetSecureBtn:IsShown()")), "Secure overlay must be disarmed & hidden after mid-combat close!")
 check(lua.eval("STATE_DRIVERS[ForeverNemesisTargetSecureBtn]") is None, "Visibility state driver must be unregistered on close (ERR-107)!")
 
-# Scanner OFF dormancy test: advance past 45s cooldown, turn Scanner OFF -> nameplate/mouseover MUST NOT pop alert!
+# Scanner OFF dormancy test: turn Scanner OFF, advance past 45s cooldown -> ticker/nameplate/mouseover MUST NOT pop alert!
 lua.execute(r"""
-AdvanceTime(60.0)
 SlashCmdList["FOREVERNEMESIS"]("off")
+AdvanceTime(60.0)
 STATE.units.nameplate5 = STATE.units.target
 FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate5")
 FireEvent("UPDATE_MOUSEOVER_UNIT")
@@ -861,8 +918,8 @@ for theme_name in ("navy", "wow"):
     ov_pill = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisPillFrame)").values()]
     check(len(ov_pill) == 0, f"2D Overlap in ForeverNemesisPillFrame ({theme_name}): {ov_pill}")
 
-# Verify FU-124 Questie Journey Standard WoW theme & Right-Edge Vertical Icon Side-Tabs in ForeverNemesis v1.0.1.01
-check(lua.eval("ForeverNemesis.VERSION") == "1.0.1.01", "ForeverNemesis.VERSION must be 1.0.1.01")
+# Verify FU-124 Questie Journey Standard WoW theme & Right-Edge Vertical Icon Side-Tabs in ForeverNemesis v1.0.1.02
+check(lua.eval("ForeverNemesis.VERSION") == "1.0.1.02", "ForeverNemesis.VERSION must be 1.0.1.02")
 lua.execute('ForeverNemesis:GetSettings().theme = "wow"; ForeverNemesis:ToggleMainUI(1); ForeverNemesis:RefreshAllUI()')
 check(int(lua.eval("ForeverNemesisFrame.leftPane._backdrop.edgeSize")) == 1, "Left split-pane must use crisp 1px Questie border in wow theme")
 check(bool(lua.eval("ForeverNemesisFrame.tab1Btn._fnQuestieSkin and ForeverNemesisFrame.tab1Btn._fnQuestieSkin.bg:IsShown()")),
@@ -1284,4 +1341,276 @@ for theme_name in ("navy", "wow"):
     check(len(ov_a) == 0, f"ERR-110 2D Overlap in ForeverNemesisAlertFrame ({theme_name}): {ov_a}")
 
 print("[PASS 8] Scenario 7: All 6 ERR-110 Live WSG Defects + Character-Pixel Button-Fit Gate + Legacy DB Migration verified!")
-print(f"\nALL {PASS_COUNT}/{PASS_COUNT} FOREVERNEMESIS v1.0.1.01 ASSERTIONS PASSED 100% GREEN!")
+
+# ============================================================================
+# SCENARIO 8: ERR-111 Hands-Free Non-Mouseover Detection & BG Radar Suite
+# ============================================================================
+# Reset clean Battleground state for hands-free non-mouseover verification
+lua.execute(r"""
+for k in pairs(STATE.units) do
+    if k ~= "player" then STATE.units[k] = nil end
+end
+STATE.units.player.faction = "Horde"
+STATE.units.player.name = "Illusorybias"
+STATE.units.player.realm = "Lockherbmine"
+STATE.inCombat = false
+STATE.inRaid = true
+STATE.inGroup = true
+STATE.inInstance = true
+STATE.instanceType = "pvp"
+STATE.zone = "Warsong Gulch"
+STATE.subZone = "Silverwing Hold"
+STATE.cvars.nameplateShowEnemies = "1"
+STATE.cvars.SoftTargetEnemy = "0"
+CVAR_WRITES = {}
+RAID_WARNINGS = {}
+SOUNDS_PLAYED = {}
+CHAT_LOG = {}
+
+ForeverNemesisDB.watchlist = {}
+ForeverNemesis.intelCache = {}
+ForeverNemesis.recentHostiles = {}
+ForeverNemesis.lastAlertByKey = {}
+ForeverNemesis.bgAnnouncedByKey = {}
+ForeverNemesis._shownNameplateOffTip = false
+if ForeverNemesisAlertFrame then ForeverNemesisAlertFrame:Hide() end
+ForeverNemesis:RebuildWatchIndex()
+ForeverNemesis:SetScannerEnabled(true, true)
+""")
+
+# 8A. Strict 0.00 ms Dormancy Check when activeWatchCount == 0 or Scanner: OFF
+check(bool(lua.eval("not ForeverNemesis:IsRadarTickerActive()")),
+      "ERR-111.6: 0.45s radar ticker MUST stay nil / 0.00 ms dormant when activeWatchCount == 0!")
+check(len(lua.globals().CVAR_WRITES) == 0,
+      "ERR-111.4: ForeverNemesis MUST NEVER mutate SoftTargetEnemy CVar unless user opts in!")
+
+# Add Sarrid Backwood to Hit List -> ticker starts immediately!
+lua.execute('SlashCmdList["FOREVERNEMESIS"]("add Sarrid Backwood")')
+check(bool(lua.eval("ForeverNemesis:IsRadarTickerActive()")),
+      "ERR-111.2/6: 0.45s radar ticker must activate when Scanner: ON and activeWatchCount > 0!")
+
+# Toggle Scanner OFF -> ticker cancels immediately; toggle back ON -> ticker restarts!
+lua.execute('SlashCmdList["FOREVERNEMESIS"]("off")')
+check(bool(lua.eval("not ForeverNemesis:IsRadarTickerActive()")),
+      "ERR-111.6: Turning Scanner OFF must immediately cancel _radarTicker (0.00 ms dormant)!")
+lua.execute('SlashCmdList["FOREVERNEMESIS"]("on")')
+check(bool(lua.eval("ForeverNemesis:IsRadarTickerActive()")),
+      "ERR-111.6: Turning Scanner ON with watched targets must restart _radarTicker!")
+
+# 8B. Bug 3 Part 2: UPDATE_BATTLEFIELD_SCORE enriches class/race/faction & fires 1-time BG RADAR early warning
+# WITHOUT setting lastAlertByKey (so proximity 3D Alert Popup still fires immediately!)
+lua.execute(r"""
+ForeverNemesisDB.watchlist["sarrid backwood"].classFile = nil
+ForeverNemesisDB.watchlist["sarrid backwood"].classLoc = nil
+ForeverNemesisDB.watchlist["sarrid backwood"].raceLoc = nil
+STATE.bgScores = {
+    { name = "Illusorybias Lockherbmine", faction = 0, raceLoc = "Troll", classLoc = "Mage", classFile = "MAGE" },
+    { name = "Sarrid Backwood", faction = 1, raceLoc = "Night Elf", classLoc = "Hunter", classFile = "HUNTER" },
+}
+RAID_WARNINGS = {}
+CHAT_LOG = {}
+FireEvent("UPDATE_BATTLEFIELD_SCORE")
+-- Second scoreboard refresh in the same BG MUST NOT spam a duplicate BG RADAR heads-up!
+FireEvent("UPDATE_BATTLEFIELD_SCORE")
+""")
+check(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].classFile') == "HUNTER"
+      and lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].raceLoc') == "Night Elf"
+      and lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].faction') == "Alliance",
+      "ERR-111.3: UPDATE_BATTLEFIELD_SCORE must enrich classFile, raceLoc & faction immediately!")
+bg_rw = [str(x["text"]) for x in lua.globals().RAID_WARNINGS.values()]
+check(len(bg_rw) == 1 and "BG RADAR: Tracked Nemesis Sarrid Backwood (Hunter) is in this Battleground!" in bg_rw[0],
+      f"ERR-111.3: Expected 1-time BG RADAR RaidWarning banner, got {bg_rw}")
+check(lua.eval('ForeverNemesis.lastAlertByKey["sarrid backwood"]') is None,
+      "ERR-111.3: UPDATE_BATTLEFIELD_SCORE MUST NOT set lastAlertByKey or consume proximity 3D alert cooldown!")
+check(bool(lua.eval("not (ForeverNemesisAlertFrame and ForeverNemesisAlertFrame:IsShown())")),
+      "ERR-111.3: Scoreboard presence heads-up must wait for proximity/objective before popping 3D Alert Card!")
+
+# 8C. Bug 1 (CRITICAL): Frame-0 NAME_PLATE_UNIT_ADDED returning "Unknown" -> UNIT_NAME_UPDATE -> Hands-Free 3D Alert (0 mouseover!)
+lua.execute(r"""
+SOUNDS_PLAYED = {}
+STATE.units.nameplate6 = {
+    exists = true, isPlayer = true, name = "Unknown", realm = "",
+    guid = "Player-16001-005A771D", classLoc = "Hunter", classFile = "HUNTER",
+    raceLoc = "Night Elf", raceFile = "NightElf", sex = 2, level = 50,
+    faction = "Alliance", guild = "Lux Vult", guildRank = "Squire",
+    hp = 3650, maxHP = 3650, powerType = 0, powerTok = "MANA", power = 2400, maxPower = 2400,
+    enemy = true, dead = false, combat = true,
+}
+FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate6")
+""")
+check(lua.eval('ForeverNemesis.intelCache["unknown"]') is None and lua.eval('ForeverNemesis.recentHostiles["unknown"]') is None,
+      "ERR-111.1: Frame-0 'Unknown' unit name MUST NOT pollute intelCache or recentHostiles!")
+check(bool(lua.eval("not (ForeverNemesisAlertFrame and ForeverNemesisAlertFrame:IsShown())")),
+      "ERR-111.1: Frame-0 'Unknown' nameplate waits cleanly for server name packet")
+
+# Server name packet arrives 2 frames later and fires UNIT_NAME_UPDATE (ZERO mouseover!)
+lua.execute(r"""
+STATE.units.nameplate6.name = "Sarrid Backwood"
+FireEvent("UNIT_NAME_UPDATE", "nameplate6")
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame and ForeverNemesisAlertFrame:IsShown()")),
+      "ERR-111.1: UNIT_NAME_UPDATE after Frame-0 'Unknown' MUST pop 3D Alert hands-free with ZERO mouseover!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].sightings')) == 1,
+      "ERR-111.1: Hands-free nameplate resolution must increment sightings to 1")
+check(bool(lua.eval('ForeverNemesisAlertFrame.modelBox.model:IsShown() and ForeverNemesisAlertFrame.modelBox.model._unitSet == "nameplate6"')),
+      "ERR-111.1: Alert PlayerModel:SetUnit must bind live 'nameplate6' token for 3D rendering!")
+
+# Also verify 0.45s periodic nameplate sweep re-detects an ALREADY-VISIBLE nameplate after 45s cooldown expires (and even if UNIT_NAME_UPDATE was missed)!
+lua.execute(r"""
+ForeverNemesisAlertFrame:Hide()
+SOUNDS_PLAYED = {}
+AdvanceTime(46.0) -- crosses 45s alert cooldown while nameplate6 remains visible with ZERO mouseover!
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame:IsShown()")),
+      "ERR-111.1/2: 0.45s periodic sweep MUST re-alert on already-visible nameplate after 45s cooldown with ZERO mouseover!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].sightings')) == 2,
+      "ERR-111.1/2: Sightings must increment to 2 after cooldown re-sweep")
+
+# 8D. Bug 2: Compound Teammate `raid7target` & Enemy Healer `nameplate2target` Hands-Free Radar Sweep + Live 3D PlayerModel!
+lua.execute(r"""
+STATE.units.nameplate6 = nil
+ForeverNemesisAlertFrame:Hide()
+AdvanceTime(46.0)
+SOUNDS_PLAYED = {}
+
+-- Sarrid Backwood is 85 yards away across WSG (no nameplate), targeted by teammate raid7!
+STATE.units.remoteSarrid = {
+    exists = false, isPlayer = true, name = "Sarrid Backwood", realm = "",
+    guid = "Player-16001-005A771D", classLoc = "Hunter", classFile = "HUNTER",
+    raceLoc = "Night Elf", raceFile = "NightElf", sex = 2, level = 50,
+    faction = "Alliance", guild = "Lux Vult", guildRank = "Squire",
+    hp = 3100, maxHP = 3650, enemy = true, dead = false, combat = true,
+}
+STATE.units.raid7 = {
+    exists = true, isPlayer = true, name = "Thrallbro", realm = "",
+    guid = "Player-16001-00007777", classLoc = "Warrior", classFile = "WARRIOR",
+    faction = "Horde", enemy = false, targetUnit = "remoteSarrid",
+}
+STATE.units.remoteSarrid.exists = true
+AdvanceTime(0.50) -- 0.45s ticker sweeps raid1target..raid40target!
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame:IsShown()")),
+      "ERR-111.2: 0.45s radar ticker MUST detect Nemesis hands-free via teammate 'raid7target'!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].sightings')) == 3,
+      "ERR-111.2: Teammate raid7target detection must increment sightings to 3")
+check(lua.eval("ForeverNemesisAlertFrame.modelBox.model._unitSet") == "raid7target",
+      f"ERR-111.2: PlayerModel:SetUnit MUST receive live 'raid7target' token, got {lua.eval('ForeverNemesisAlertFrame.modelBox.model._unitSet')}")
+
+# Now test enemy healer `nameplate2` targeting Sarrid Backwood (`nameplate2target`) behind the player's camera!
+lua.execute(r"""
+STATE.units.raid7 = nil
+ForeverNemesisAlertFrame:Hide()
+AdvanceTime(46.0)
+STATE.units.nameplate2 = {
+    exists = true, isPlayer = true, name = "Healbot", realm = "",
+    guid = "Player-16001-00008888", classLoc = "Priest", classFile = "PRIEST",
+    faction = "Alliance", enemy = true, combat = true, targetUnit = "remoteSarrid",
+}
+AdvanceTime(0.50) -- 0.45s ticker sweeps nameplate1target..nameplate40target!
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame:IsShown()")),
+      "ERR-111.2: 0.45s radar ticker MUST detect Nemesis hands-free via 'nameplate2target'!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].sightings')) == 4,
+      "ERR-111.2: nameplate2target detection must increment sightings to 4")
+check(lua.eval("ForeverNemesisAlertFrame.modelBox.model._unitSet") == "nameplate2target",
+      f"ERR-111.2: PlayerModel:SetUnit MUST receive live 'nameplate2target' token, got {lua.eval('ForeverNemesisAlertFrame.modelBox.model._unitSet')}")
+check(lua.eval('ForeverNemesisDB.killers["healbot"]') is None,
+      "ERR-111.2: QuickMatchOrTrackUnit performance guard must NEVER write non-watched bystanders to db.killers!")
+
+# 8E. Bug 3 Part 1: Battleground Flag / Objective System Message Radar (CHAT_MSG_BG_SYSTEM_HORDE)
+lua.execute(r"""
+STATE.units.nameplate2 = nil
+STATE.units.remoteSarrid = nil
+ForeverNemesisAlertFrame:Hide()
+AdvanceTime(46.0)
+SOUNDS_PLAYED = {}
+FireEvent("CHAT_MSG_BG_SYSTEM_HORDE", "The Horde Flag was picked up by Sarrid Backwood!")
+""")
+check(bool(lua.eval("ForeverNemesisAlertFrame:IsShown()")),
+      "ERR-111.3: CHAT_MSG_BG_SYSTEM_HORDE flag pickup announcement MUST trigger Nemesis Alert!")
+check(int(lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"].sightings')) == 5,
+      "ERR-111.3: BG Objective Alert must increment sightings to 5")
+check("BG Objective Alert" in strip_wow_colors(str(lua.eval("ForeverNemesisAlertFrame.statFS:GetText()"))),
+      "ERR-111.3: Alert card source label must show 'BG Objective Alert'!")
+
+# 8F. Bug 4: Enemy Nameplate ('V') OFF Diagnostic Warning + Opt-In 45-yd Forward Cone (`enableSoftEnemyCone`) Combat-Safe CVar Sync & Restore!
+lua.execute(r"""
+STATE.cvars.nameplateShowEnemies = "0"
+CHAT_LOG = {}
+ForeverNemesis._shownNameplateOffTip = false
+ForeverNemesis:CheckNameplateDiagnosticTip()
+ForeverNemesis:ToggleMainUI(3)
+ForeverNemesis:RefreshMainFrame()
+""")
+check(bool(lua.eval("not ForeverNemesis:AreEnemyNameplatesEnabled()")),
+      "ERR-111.4: AreEnemyNameplatesEnabled() must detect nameplateShowEnemies == '0'")
+chat_joined = "\n".join(strip_wow_colors(str(m)) for m in lua.globals().CHAT_LOG.values())
+check("Enemy Nameplates are currently OFF" in chat_joined and "'V'" in chat_joined,
+      f"ERR-111.4: Expected 1-time chat diagnostic tip when Enemy Nameplates are OFF, got: {chat_joined}")
+diag_line = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab3Pane.diagFS:GetText()")))
+t2_foot = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab2Pane.footerFS:GetText()")))
+check("Tip: Press 'V' (Enemy Nameplates ON) for automatic 40-yd hands-free 3D scanning!" == diag_line,
+      f"ERR-111.4: Tab 3 diagFS must show exact amber 'V' warning, got '{diag_line}'")
+check("Tip: Press 'V' (Enemy Nameplates ON) for automatic 40-yd hands-free 3D scanning!" == t2_foot,
+      f"ERR-111.4: Tab 2 footerFS must show exact amber 'V' warning, got '{t2_foot}'")
+
+# Opt-in `cbSoftCone` out-of-combat -> sets SoftTargetEnemy = "3"; uncheck -> restores "0"!
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "0", "SoftTargetEnemy must start at '0'")
+lua.execute("ForeverNemesisFrame.tab3Pane.cbSoftCone:SetChecked(true); ForeverNemesisFrame.tab3Pane.cbSoftCone:Click()")
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "3" and bool(lua.eval("ForeverNemesis:GetSettings().enableSoftEnemyCone")) is True,
+      "ERR-111.4: Checking cbSoftCone out of combat must set SoftTargetEnemy = '3'!")
+
+# Turning Scanner OFF must immediately restore prior SoftTargetEnemy = "0", and turning Scanner ON re-applies "3"!
+lua.execute('SlashCmdList["FOREVERNEMESIS"]("off")')
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "0",
+      "ERR-111.4: Turning Scanner OFF must restore user's previous SoftTargetEnemy CVar ('0')!")
+
+# Combat-lockdown queue test: enter combat, turn Scanner ON -> queues CVar write until PLAYER_REGEN_ENABLED!
+lua.execute(r"""
+CVAR_WRITES = {}
+STATE.inCombat = true
+FireEvent("PLAYER_REGEN_DISABLED")
+SlashCmdList["FOREVERNEMESIS"]("on")
+""")
+check(len(lua.globals().CVAR_WRITES) == 0 and lua.eval('STATE.cvars.SoftTargetEnemy') == "0",
+      "ERR-111.4: SoftTargetEnemy MUST NOT be mutated during InCombatLockdown()!")
+lua.execute(r"""
+STATE.inCombat = false
+FireEvent("PLAYER_REGEN_ENABLED")
+""")
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "3",
+      "ERR-111.4: PLAYER_REGEN_ENABLED must flush queued SoftTargetEnemy = '3' immediately after combat!")
+
+# Uncheck in combat -> queues restore until PLAYER_REGEN_ENABLED!
+lua.execute(r"""
+STATE.inCombat = true
+FireEvent("PLAYER_REGEN_DISABLED")
+ForeverNemesisFrame.tab3Pane.cbSoftCone:SetChecked(false)
+ForeverNemesisFrame.tab3Pane.cbSoftCone:Click()
+""")
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "3",
+      "ERR-111.4: Mid-combat uncheck must wait for combat end before restoring CVar")
+lua.execute(r"""
+STATE.inCombat = false
+FireEvent("PLAYER_REGEN_ENABLED")
+STATE.cvars.nameplateShowEnemies = "1"
+ForeverNemesis:RefreshAllUI()
+""")
+check(lua.eval('STATE.cvars.SoftTargetEnemy') == "0" and lua.eval("ForeverNemesisDB.savedSoftEnemyCVar") is None,
+      "ERR-111.4: Combat end after unchecking cbSoftCone must restore SoftTargetEnemy = '0' and clear savedSoftEnemyCVar!")
+
+# Re-verify 0 2D sibling overlaps & 100% button-fit across ALL tabs (including 8-checkbox Tab 3!) in BOTH themes!
+for theme_name in ("navy", "wow"):
+    lua.execute(f'ForeverNemesis:GetSettings().theme = "{theme_name}"; ForeverNemesis:RefreshAllUI()')
+    for tab_idx in (1, 2, 3):
+        lua.execute(f"ForeverNemesis:ToggleMainUI({tab_idx})")
+        ov = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisFrame)").values()]
+        check(len(ov) == 0, f"ERR-111 2D Overlap in ForeverNemesisFrame Tab {tab_idx} ({theme_name}): {ov}")
+        assert_all_buttons_fit(f"ERR111/{theme_name}/Tab{tab_idx}")
+    ov_a = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisAlertFrame)").values()]
+    check(len(ov_a) == 0, f"ERR-111 2D Overlap in ForeverNemesisAlertFrame ({theme_name}): {ov_a}")
+
+check(len(lua.globals().FORBIDDEN_LOG) == 0, f"ADDON_ACTION_FORBIDDEN triggered: {dict(lua.globals().FORBIDDEN_LOG)}")
+check(len(lua.globals().BLOCKED_LOG) == 0, f"ADDON_ACTION_BLOCKED triggered: {dict(lua.globals().BLOCKED_LOG)}")
+print("[PASS 9] Scenario 8: ERR-111 Frame-0 Unknown->UNIT_NAME_UPDATE, 0.45s *target Radar, BG Flag/Scoreboard Radar, Nameplate 'V' Tip & 45-yd Cone verified!")
+print(f"\nALL {PASS_COUNT}/{PASS_COUNT} FOREVERNEMESIS v1.0.1.02 ASSERTIONS PASSED 100% GREEN!")

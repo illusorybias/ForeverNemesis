@@ -2,7 +2,7 @@
 ## Title: |cff00aeffForeverNemesis|r |cfff5a623[WoW Forever - IllusoryBias]|r
 ## Notes: PvP Kill Ledger, Revenge Tracker & 6-Layer NPCScan-Style 3D Character Auto-Scanner with live pulled character stats & 1-click /targetexact alert card. Supports both /nemesis (/fn) and /vengeance (/fv). Exclusively for WoW: Forever (1.60.1 / Interface 16001). By IllusoryBias.
 ## Author: IllusoryBias
-## Version: 1.0.1.01
+## Version: 1.0.1.02
 ## Group: WOWEngine
 ## Category: PvP
 ## IconTexture: Interface\AddOns\ForeverNemesis\Media\ForeverNemesis-Icon

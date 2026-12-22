@@ -1,5 +1,14 @@
 # Changelog — ForeverNemesis
 
+## [1.0.1.02] - 2026-12-22
+
+### Fixed
+- **ERR-111 Hands-Free Non-Mouseover Character Detection & Battleground Radar (`ForeverNemesisCore.lua`, `ForeverNemesisUI.lua`):**
+  1. **Frame-0 Nameplate `"Unknown"` Race Fix & `UNIT_NAME_UPDATE` Instant Resolution:** Filters uncached frame-0 `"Unknown"` / `UNKNOWNOBJECT` unit names on `NAME_PLATE_UNIT_ADDED` and registers `UNIT_NAME_UPDATE`, `UNIT_AURA`, `UNIT_SPELLCAST_START`, `PLAYER_FOCUS_CHANGED`, `PLAYER_SOFT_FRIEND_CHANGED`, and `PLAYER_SOFT_INTERACT_CHANGED` so newly-resolved nameplates trigger hands-free 3D alerts immediately with zero mouseover required.
+  2. **Lightweight `0.45s` Multi-Token & Compound `*target` Radar Sweep (`0.00 ms` When OFF):** Added a strictly gated `0.45s` `C_Timer.NewTicker` (cancelled & `0.00 ms` dormant whenever `Scanner: OFF` or `0` active targets) with `< 0.05 ms` `O(1)` `QuickMatchOrTrackUnit` pre-filtering across `target`, `targettarget`, `focus`, `focustarget`, `mouseover`, `mouseovertarget`, `pettarget`, `softenemy`, `softfriend`, `softinteract`, `nameplate1..40`, `nameplate1target..40target`, `raid1..40` + `raid1target..40target` (instantly rendering live 3D `PlayerModel` across Battlegrounds when any teammate targets your Nemesis!), `party1..4` + `party1target..4target`, and `arena1..5` + `arena1target..5target`.
+  3. **Battleground Objective System Alerts & Scoreboard Match Presence Radar:** Added `CHAT_MSG_BG_SYSTEM_ALLIANCE` / `HORDE` / `NEUTRAL` word-boundary detection (e.g., flag carrier / node claims across WSG, AB & AV) and `UPDATE_BATTLEFIELD_SCORE` class/race/faction enrichment + 1-time per-BG-instance early-warning heads-up (`BG RADAR`) without consuming the proximity 3D Alert Popup cooldown.
+  4. **Enemy Nameplate (`V`) Status Diagnostic & Opt-In 45-yd Forward Cone Radar (`SoftTargetEnemy`):** Added `AreEnemyNameplatesEnabled()` amber UI & 1-time chat diagnostic tip when Enemy Nameplates (`V`) are OFF, plus an opt-in `Enable 45-yd Forward Cone Radar (WoW Soft-Target Enemy)` setting in `Settings & Audio` (combat-safe `PLAYER_REGEN_ENABLED` queue that saves & restores the user's prior `SoftTargetEnemy` CVar cleanly when unchecked or `Scanner: OFF`).
+
 ## [1.0.1.01] - 2026-12-22
 
 ### Fixed
