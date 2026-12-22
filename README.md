@@ -1,4 +1,4 @@
-# ForeverNemesis (`v1.0.1`) — PvP Kill Ledger & 3D Character Auto-Scanner
+# ForeverNemesis (`v1.0.1.01`) — PvP Kill Ledger & 3D Character Auto-Scanner
 
 Built exclusively for **World of Warcraft: Forever (`1.60.1` / `Interface 16001`)** by **IllusoryBias**.
 

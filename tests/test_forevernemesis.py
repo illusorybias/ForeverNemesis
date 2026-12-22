@@ -381,6 +381,7 @@ local function NewWidget(frameType, name, parent, template)
 
     function w:SetText(t)
         self._text = tostring(t or "")
+        if self._fs then self._fs._text = self._text end
         if self._type == "EditBox" and self._scripts["OnTextChanged"] then
             self._scripts["OnTextChanged"](self, false)
         end
@@ -391,11 +392,20 @@ local function NewWidget(frameType, name, parent, template)
     function w:SetJustifyH() end
     function w:SetJustifyV() end
     function w:SetWordWrap() end
+    function w:SetNonSpaceWrap() end
+    function w:SetMaxLines() end
     function w:SetMaxLetters() end
     function w:SetAutoFocus() end
     function w:SetTextInsets() end
-    function w:ClearFocus() end
-    function w:HasFocus() return false end
+    function w:SetFocus()
+        self._hasFocus = true
+        if self._scripts["OnEditFocusGained"] then self._scripts["OnEditFocusGained"](self) end
+    end
+    function w:ClearFocus()
+        self._hasFocus = false
+        if self._scripts["OnEditFocusLost"] then self._scripts["OnEditFocusLost"](self) end
+    end
+    function w:HasFocus() return self._hasFocus == true end
     function w:SetEnabled(v) self._enabled = (v ~= false) end
     function w:Enable() self._enabled = true end
     function w:Disable() self._enabled = false end
@@ -454,6 +464,13 @@ local function NewWidget(frameType, name, parent, template)
         fs._height = 14
         table.insert(self._regions, fs)
         return fs
+    end
+    function w:GetFontString()
+        if not self._fs then
+            self._fs = self:CreateFontString(nil)
+            self._fs._text = self._text or ""
+        end
+        return self._fs
     end
 
     -- Wrap EVERY public widget method in strict C++ `rawequal(self, w)` enforcement!
@@ -844,8 +861,8 @@ for theme_name in ("navy", "wow"):
     ov_pill = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisPillFrame)").values()]
     check(len(ov_pill) == 0, f"2D Overlap in ForeverNemesisPillFrame ({theme_name}): {ov_pill}")
 
-# Verify FU-124 Questie Journey Standard WoW theme & Right-Edge Vertical Icon Side-Tabs in ForeverNemesis v1.0.1
-check(lua.eval("ForeverNemesis.VERSION") == "1.0.1", "ForeverNemesis.VERSION must be 1.0.1")
+# Verify FU-124 Questie Journey Standard WoW theme & Right-Edge Vertical Icon Side-Tabs in ForeverNemesis v1.0.1.01
+check(lua.eval("ForeverNemesis.VERSION") == "1.0.1.01", "ForeverNemesis.VERSION must be 1.0.1.01")
 lua.execute('ForeverNemesis:GetSettings().theme = "wow"; ForeverNemesis:ToggleMainUI(1); ForeverNemesis:RefreshAllUI()')
 check(int(lua.eval("ForeverNemesisFrame.leftPane._backdrop.edgeSize")) == 1, "Left split-pane must use crisp 1px Questie border in wow theme")
 check(bool(lua.eval("ForeverNemesisFrame.tab1Btn._fnQuestieSkin and ForeverNemesisFrame.tab1Btn._fnQuestieSkin.bg:IsShown()")),
@@ -947,4 +964,324 @@ check(lua.eval("ForeverNemesis.wowEngineNS ~= nil"), "Zero-conflict bridge must 
 check(len(lua.globals().FORBIDDEN_LOG) == 0, f"ADDON_ACTION_FORBIDDEN triggered: {dict(lua.globals().FORBIDDEN_LOG)}")
 check(len(lua.globals().BLOCKED_LOG) == 0, f"ADDON_ACTION_BLOCKED triggered: {dict(lua.globals().BLOCKED_LOG)}")
 print("[PASS 7] Scenario 6: Secret-Value Torture Test, All 6 Scanner Layers, Waypoint Pinning & Zero-Conflict Bridge verified!")
-print(f"\nALL {PASS_COUNT}/{PASS_COUNT} FOREVERNEMESIS v1.0.0 ASSERTIONS PASSED 100% GREEN!")
+
+# ============================================================================
+# SCENARIO 7: ERR-110 Live Warsong Gulch 6-Defect Regressions & Button-Fit Gate
+# ============================================================================
+import re
+
+
+def strip_wow_colors(s: str) -> str:
+    return re.sub(r"\|c[0-9a-fA-F]{8}|\|r", "", s or "")
+
+
+def assert_all_buttons_fit(context_label: str) -> int:
+    rows = lua.eval(r"""
+    (function()
+        local out = {}
+        local function walk(node)
+            if not node or not node._shown then return end
+            if node._type == "Button" then
+                local txt = tostring(node._text or "")
+                if txt ~= "" then
+                    out[#out + 1] = {
+                        name = tostring(node._name or txt),
+                        text = txt,
+                        width = tonumber(node._width) or 0,
+                        hasFitFS = (node._fs ~= nil and #(node._fs._points or {}) >= 2),
+                    }
+                end
+            end
+            for _, ch in ipairs(node._children or {}) do
+                walk(ch)
+            end
+        end
+        if ForeverNemesisFrame and ForeverNemesisFrame:IsShown() then walk(ForeverNemesisFrame) end
+        if ForeverNemesisAlertFrame and ForeverNemesisAlertFrame:IsShown() then walk(ForeverNemesisAlertFrame) end
+        if ForeverNemesisGuideFrame and ForeverNemesisGuideFrame:IsShown() then walk(ForeverNemesisGuideFrame) end
+        if ForeverNemesisBlizzOptPanel and ForeverNemesisBlizzOptPanel:IsShown() then walk(ForeverNemesisBlizzOptPanel) end
+        return out
+    end)()
+    """)
+    cnt = 0
+    for item in rows.values():
+        plain = strip_wow_colors(str(item["text"]))
+        req_px = len(plain) * 7.2 + 16.0
+        w_px = float(item["width"])
+        check(req_px <= w_px + 1e-6,
+              f"ERR-110.1 Button Overflow [{context_label}] '{plain}' needs {req_px:.1f}px > button width {w_px:.1f}px!")
+        check(bool(item["hasFitFS"]),
+              f"ERR-110.1 Button [{context_label}] '{plain}' missing FitButtonLabel LEFT/RIGHT FontString anchors!")
+        cnt += 1
+    return cnt
+
+
+# ERR-110.1: Cycle ALL sound presets, cooldown presets, sort modes, tabs, themes, alert states & guide steps!
+btn_checks_total = 0
+for theme_name in ("navy", "wow"):
+    lua.execute(f'ForeverNemesis:GetSettings().theme = "{theme_name}"; ForeverNemesis:TriggerTestPreview(); ForeverNemesis:ShowGuide(1)')
+    for tab_idx in (1, 2, 3):
+        lua.execute(f"ForeverNemesis:ToggleMainUI({tab_idx})")
+        if tab_idx == 1:
+            for s_i in range(5):
+                lua.execute("ForeverNemesisFrame.tab1Pane.sortBtn:Click()")
+                btn_checks_total += assert_all_buttons_fit(f"{theme_name}/Tab1/Sort{s_i}")
+        elif tab_idx == 3:
+            for snd_i in range(4):
+                lua.execute("ForeverNemesisFrame.tab3Pane.soundBtn:Click(); ForeverNemesisFrame.tab3Pane.cdBtn:Click()")
+                btn_checks_total += assert_all_buttons_fit(f"{theme_name}/Tab3/Preset{snd_i}")
+        else:
+            btn_checks_total += assert_all_buttons_fit(f"{theme_name}/Tab2")
+    for step_idx in (1, 2, 3, 4):
+        lua.execute(f"ForeverNemesis:ShowGuide({step_idx})")
+        btn_checks_total += assert_all_buttons_fit(f"{theme_name}/GuideStep{step_idx}")
+
+check(btn_checks_total > 120, f"Expected > 120 dynamic button-fit checks, ran {btn_checks_total}")
+
+# Also test button fit in empty Dossier state, untracked Dossier state, combat Alert state & 16-char name Alert state!
+lua.execute(r"""
+ForeverNemesis.selectedDossierKey = nil
+ForeverNemesis:ToggleMainUI(1)
+ForeverNemesis:RefreshMainFrame()
+ForeverNemesis.selectedDossierKey = nil
+ForeverNemesis:RefreshDossierPane()
+""")
+assert_all_buttons_fit("EmptyDossier")
+lua.execute(r"""
+ForeverNemesis.selectedDossierKey = "shadowhex"
+ForeverNemesis:RefreshDossierPane()
+""")
+assert_all_buttons_fit("UntrackedDossier")
+lua.execute(r"""
+ForeverNemesis:TriggerTestPreview()
+ForeverNemesisAlertFrame._targetExactName = "Superlongnemesisname"
+ForeverNemesis:SyncTargetSecureOverlay()
+""")
+assert_all_buttons_fit("LongTargetAlert")
+lua.execute(r"""
+STATE.inCombat = true
+FireEvent("PLAYER_REGEN_DISABLED")
+""")
+assert_all_buttons_fit("InCombatAlert")
+lua.execute(r"""
+STATE.inCombat = false
+FireEvent("PLAYER_REGEN_ENABLED")
+""")
+
+# ERR-110.2 + ERR-110.3 + ERR-110.4:
+# Live Warsong Gulch scenario: 4 hostile Alliance bystanders scanned + dealing assist damage,
+# while Sarrid-Backwood kills player with Auto Shot + Serpent Sting (209) (not previously targeted -> GUID + Spell class resolution!)
+lua.execute(r"""
+AdvanceTime(10.0)
+STATE.zone = "Warsong Gulch"
+STATE.subZone = "Warsong Lumber Mill"
+STATE.mapID = 1460
+STATE.mapX = 0.384
+STATE.mapY = 0.521
+STATE.units.player.faction = "Horde"
+STATE.units.player.name = "Illusorybias"
+STATE.units.player.realm = "Lockherbmine" -- Forever C++ UnitFullName split simulation!
+
+-- 4 hostile BG bystanders scanned on nameplates
+local bystanders = {
+    { tok = "nameplate10", name = "Bubba",       guid = "Player-16001-00B00001", lvl = 58 },
+    { tok = "nameplate11", name = "Gumbercules", guid = "Player-16001-00B00002", lvl = 57 },
+    { tok = "nameplate12", name = "Lun",         guid = "Player-16001-00B00003", lvl = 59 },
+    { tok = "nameplate13", name = "Peru",        guid = "Player-16001-00B00004", lvl = 59 },
+}
+for _, b in ipairs(bystanders) do
+    STATE.units[b.tok] = {
+        exists = true, isPlayer = true, name = b.name, realm = "",
+        guid = b.guid, classLoc = "Warrior", classFile = "WARRIOR",
+        raceLoc = "Human", raceFile = "Human", sex = 2, level = b.lvl,
+        faction = "Alliance", enemy = true, dead = false, combat = true,
+        hp = 4100, maxHP = 4100,
+    }
+    FireEvent("NAME_PLATE_UNIT_ADDED", b.tok)
+end
+
+-- Sarrid Backwood lands fatal Serpent Sting (209) while Bubba & Peru chipped assist hits in C_DeathRecap
+-- Note: Sarrid is NOT in STATE.units so GetPlayerInfoByGUID returns nil -> tests Serpent Sting -> HUNTER spell inference!
+STATE.isDead = true
+STATE.recapEvents = {
+    { timestamp = 2000.1, sourceGUID = "Player-16001-00B00001", sourceName = "Bubba", spellName = "Hamstring", amount = 45, critical = false },
+    { timestamp = 2000.4, sourceGUID = "Player-16001-00B00004", sourceName = "Peru", spellName = "Heroic Strike", amount = 280, critical = false },
+    { timestamp = 2000.8, sourceGUID = "Player-16001-005A771D", sourceName = "Sarrid-Backwood", spellName = "Auto Shot", amount = 184, critical = false },
+    { timestamp = 2001.2, sourceGUID = "Player-16001-005A771D", sourceName = "Sarrid-Backwood", spellName = "Serpent Sting", amount = 209, critical = false, tombstone = true },
+}
+FireEvent("PLAYER_DEAD")
+AdvanceTime(1.5)
+STATE.isDead = false
+""")
+
+for bystander_key in ("bubba", "gumbercules", "lun", "peru"):
+    check(lua.eval(f'ForeverNemesisDB.killers["{bystander_key}"]') is None,
+          f"ERR-110.2: 0x/0x BG bystander '{bystander_key}' MUST NOT be written to ForeverNemesisDB.killers!")
+    check(lua.eval(f'ForeverNemesis.recentHostiles["{bystander_key}"]') is not None,
+          f"ERR-110.2: Hostile bystander '{bystander_key}' must stay strictly in transient recentHostiles!")
+
+sarrid = lua.eval('ForeverNemesisDB.killers["sarrid backwood"]')
+check(sarrid is not None, "ERR-110.4: Sarrid-Backwood must normalize with space to key 'sarrid backwood'")
+check(sarrid.name == "Sarrid Backwood" and sarrid.realm == "" and sarrid.fullName == "Sarrid Backwood",
+      f"ERR-110.4: Expected full Forever surname 'Sarrid Backwood' with empty realm, got {sarrid.name} / {sarrid.realm} / {sarrid.fullName}")
+check(sarrid.classFile == "HUNTER" and sarrid.classLoc == "Hunter",
+      f"ERR-110.3: Serpent Sting + Auto Shot MUST infer class HUNTER/Hunter, got {sarrid.classFile}/{sarrid.classLoc}")
+
+# Test GetPlayerInfoByGUID(ev.sourceGUID) resolution when a brand-new off-screen enemy kills player with generic Melee!
+lua.execute(r"""
+AdvanceTime(5.0)
+STATE.units.offscreenGuidOnly = {
+    exists = false, isPlayer = true, name = "Vaelen", realm = "Stormwind",
+    guid = "Player-16001-00998877", classLoc = "Paladin", classFile = "PALADIN",
+    raceLoc = "Dwarf", raceFile = "Dwarf", sex = 2, level = 60, faction = "Alliance",
+}
+STATE.isDead = true
+STATE.recapEvents = {
+    { timestamp = 2010.0, sourceGUID = "Player-16001-00998877", sourceName = "Vaelen-Stormwind", event = "SWING_DAMAGE", amount = 612, critical = true, tombstone = true },
+}
+FireEvent("PLAYER_DEAD")
+AdvanceTime(1.5)
+STATE.isDead = false
+""")
+vaelen = lua.eval('ForeverNemesisDB.killers["vaelen stormwind"]')
+check(vaelen is not None and vaelen.classFile == "PALADIN" and vaelen.raceLoc == "Dwarf",
+      f"ERR-110.3: GetPlayerInfoByGUID(sourceGUID) must populate Paladin/Dwarf & 'Vaelen Stormwind', got {vaelen and vaelen.classFile}/{vaelen and vaelen.raceLoc}")
+
+# Legacy v1.0.1 SavedVariables Migration Test on ADDON_LOADED (/reload):
+# Seed polluted legacy `Bubba/Gumbercules/Lun/Peru` (0x/0x) + legacy `sarrid` with fake realm="Backwood",
+# missing classFile="", guildName="Lux Vult", guildRankName="Squire", Auto Shot + Serpent Sting!
+lua.execute(r"""
+ForeverNemesisDB.killers = {
+    ["sarrid"] = {
+        key = "sarrid", name = "Sarrid", realm = "Backwood", fullName = "Sarrid-Backwood",
+        level = 50, faction = "Alliance", guildName = "Lux Vult", guildRankName = "Squire",
+        deathsTo = 1, deathsToPlayer = 1, revengeKills = 0,
+        lastKillingSpell = "Serpent Sting", lastKillingAmount = 209,
+        knownSpellsUsed = { "Auto Shot", "Serpent Sting" },
+        lastZone = "Warsong Gulch",
+    },
+    ["bubba"]       = { key = "bubba",       name = "Bubba",       level = 58, deathsTo = 0, revengeKills = 0, lastZone = "Warsong Gulch" },
+    ["gumbercules"] = { key = "gumbercules", name = "Gumbercules", level = 57, deathsTo = 0, revengeKills = 0, lastZone = "Warsong Gulch" },
+    ["lun"]         = { key = "lun",         name = "Lun",         level = 59, deathsTo = 0, revengeKills = 0, lastZone = "Warsong Gulch" },
+    ["peru"]        = { key = "peru",        name = "Peru",        level = 59, deathsTo = 0, revengeKills = 0, lastZone = "Warsong Gulch" },
+}
+ForeverNemesisDB.watchlist = {
+    ["sarrid"] = {
+        key = "sarrid", name = "Sarrid", realm = "Backwood", fullName = "Sarrid-Backwood",
+        level = 50, faction = "Alliance", guildName = "Lux Vult", guildRankName = "Squire",
+        enabled = true, sightings = 1, lastSeenAt = STATE.nowWall, lastSeenZone = "Warsong Gulch",
+    },
+}
+ForeverNemesisDB._err110Migrated = false
+ForeverNemesisDB.schemaVersion = 1
+ForeverNemesis.intelCache = {}
+ForeverNemesis.selectedDossierKey = "sarrid"
+
+FireEvent("ADDON_LOADED", "ForeverNemesis")
+ForeverNemesis:ToggleMainUI(1)
+ForeverNemesis:RefreshMainFrame()
+""")
+
+for pruned_k in ("bubba", "gumbercules", "lun", "peru", "sarrid"):
+    check(lua.eval(f'ForeverNemesisDB.killers["{pruned_k}"]') is None,
+          f"ERR-110.2/4: Legacy key '{pruned_k}' must be pruned/migrated on ADDON_LOADED!")
+
+mig_sarrid = lua.eval('ForeverNemesisDB.killers["sarrid backwood"]')
+mig_watch = lua.eval('ForeverNemesisDB.watchlist["sarrid backwood"]')
+check(mig_sarrid is not None and int(mig_sarrid.deathsTo) == 1, "ERR-110.2/4: Migrated 'Sarrid Backwood' must retain 1x kill!")
+check(mig_watch is not None and bool(mig_watch.enabled) is True, "ERR-110.2/4: Migrated 'Sarrid Backwood' must retain Tracked=ON!")
+check(mig_sarrid.classFile == "HUNTER" and mig_sarrid.classLoc == "Hunter",
+      f"ERR-110.3: Legacy Sarrid must auto-backfill to HUNTER/Hunter on /reload, got {mig_sarrid.classFile}")
+check("Kill Ledger (1)" in strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab1Btn:GetText()"))),
+      f"ERR-110.2: Tab 1 header must read 'Kill Ledger (1)', got {lua.eval('ForeverNemesisFrame.tab1Btn:GetText()')}")
+
+# Verify Right Dossier lines for Sarrid Backwood: Hunter-green name, Lv 50 Hunter (NOT Lv 50 Player), Rank: Squire (NOT Rank: Unranked!), Track Target: ON!
+dos_title = str(lua.eval("ForeverNemesisFrame.dossierPane.nameFS:GetText()"))
+dos_line1 = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.dossierPane.line1:GetText()")))
+dos_line2 = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.dossierPane.line2:GetText()")))
+dos_track = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.dossierPane.trackBtn:GetText()")))
+check("Sarrid Backwood" in strip_wow_colors(dos_title) and "Sarrid-Backwood" not in dos_title and "|cffabd473" in dos_title,
+      f"ERR-110.3/4: Dossier title must show Hunter-green 'Sarrid Backwood', got {dos_title}")
+check(dos_line1 == "Lv 50 Hunter", f"ERR-110.3: Dossier line 1 must be 'Lv 50 Hunter' (never 'Lv 50 Player'), got '{dos_line1}'")
+check(dos_line2 == "Faction: Alliance • Rank: Squire",
+      f"ERR-110.3: Dossier line 2 must show 'Faction: Alliance • Rank: Squire' (0 Unranked contradiction!), got '{dos_line2}'")
+check(dos_track == "Track Target: ON", f"ERR-110.6: Dossier toggle must read 'Track Target: ON', got '{dos_track}'")
+
+# Verify Tab 1 row text ("Sarrid Backwood L50", "WSG • Serpent Sting") & Tab 2 row text ("Warsong Gulch (Just now)")
+row1_name = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab1Pane.rows[1].nameFS:GetText()")))
+row1_zone = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab1Pane.rows[1].zoneFS:GetText()")))
+check(row1_name == "Sarrid Backwood L50", f"ERR-110.4: Kill Ledger row must show full 'Sarrid Backwood L50', got '{row1_name}'")
+check(row1_zone == "WSG • Serpent Sting", f"ERR-110.5: Kill Ledger Zone/KB column must show crisp 'WSG • Serpent Sting', got '{row1_zone}'")
+
+lua.execute("ForeverNemesis:ToggleMainUI(2)")
+wrow1_note = strip_wow_colors(str(lua.eval("ForeverNemesisFrame.tab2Pane.rows[1].noteFS:GetText()")))
+check(wrow1_note == "Warsong Gulch (Just now)" and int(lua.eval("ForeverNemesisFrame.tab2Pane.rows[1].noteFS:GetWidth()")) >= 156,
+      f"ERR-110.5: Tracked Hit List sighting column (>=156px) must fit '{wrow1_note}' without truncation")
+
+# ERR-110.4 Prefix Alias Matching: add 1-word "/nemesis add Grimjaw", then nameplate "Grimjaw Ironhide" upgrades & triggers alert!
+lua.execute(r"""
+AdvanceTime(60.0)
+SlashCmdList["FOREVERNEMESIS"]("add Grimjaw")
+STATE.units.nameplate15 = {
+    exists = true, isPlayer = true, name = "Grimjaw Ironhide", realm = "",
+    guid = "Player-16001-00771122", classLoc = "Shaman", classFile = "SHAMAN",
+    raceLoc = "Tauren", raceFile = "Tauren", sex = 2, level = 60,
+    faction = "Alliance", enemy = true, hp = 4800, maxHP = 4800,
+}
+FireEvent("NAME_PLATE_UNIT_ADDED", "nameplate15")
+FireEvent("CHAT_MSG_COMBAT_HONOR_GAIN", "Sarrid Backwood dies, honorable kill Rank: Squire (Estimated Honor Points: 198)")
+""")
+check(lua.eval('ForeverNemesisDB.watchlist["grimjaw ironhide"]') is not None and lua.eval('ForeverNemesisDB.watchlist["grimjaw"]') is None,
+      "ERR-110.4: 1-word '/nemesis add Grimjaw' must match & auto-upgrade to 'Grimjaw Ironhide' on nameplate sighting!")
+check(int(lua.eval('ForeverNemesisDB.killers["sarrid backwood"].revengeKills')) == 1,
+      "ERR-110.4: Two-word honorable kill message 'Sarrid Backwood dies...' must increment revengeKills!")
+
+# ERR-110.5: 488x244 Alert Popup with "Illusorybias Lockherbmine", dedicated <Guild> line, and full (38.4, 52.1) Y coordinate!
+lua.execute("ForeverNemesis:TriggerTestPreview()")
+check(int(lua.eval("ForeverNemesisAlertFrame:GetWidth()")) == 488 and int(lua.eval("ForeverNemesisAlertFrame:GetHeight()")) == 244,
+      "ERR-110.5: ForeverNemesisAlertFrame must be widened to 488x244")
+alert_name = strip_wow_colors(str(lua.eval("ForeverNemesisAlertFrame.nameFS:GetText()")))
+alert_guild = strip_wow_colors(str(lua.eval("ForeverNemesisAlertFrame.guildFS:GetText()")))
+alert_loc = strip_wow_colors(str(lua.eval("ForeverNemesisAlertFrame.locFS:GetText()")))
+check(alert_name == "Illusorybias Lockherbmine",
+      f"ERR-110.4/5: Alert Line 1 must show full 'Illusorybias Lockherbmine' with 0 hyphen & 0 '<...' guild clutter, got '{alert_name}'")
+check("<South Park>" in alert_guild, f"ERR-110.5: Alert Line 2 must show dedicated '<Guild>' sub-header, got '{alert_guild}'")
+check(alert_loc == "Warsong Gulch • Lumber Mill (38.4, 52.1)",
+      f"ERR-110.5: Alert location must show full X & Y coords 'Warsong Gulch • Lumber Mill (38.4, 52.1)', got '{alert_loc}'")
+check(lua.eval('ForeverNemesisTargetSecureBtn:GetAttribute("macrotext")') == "/targetexact Illusorybias Lockherbmine",
+      f"ERR-110.4: /targetexact must target full space-separated name, got {lua.eval('ForeverNemesisTargetSecureBtn:GetAttribute(\"macrotext\")')}")
+
+# ERR-110.6: EditBox Placeholders ("Player name...", "Optional note...", "Add note for player...") auto-hide on focus or text!
+lua.execute(r"""
+ForeverNemesis.selectedDossierKey = "sarrid backwood"
+ForeverNemesis:SetNote("sarrid backwood", "")
+ForeverNemesis:ToggleMainUI(2)
+ForeverNemesis:RefreshMainFrame()
+""")
+for box_expr, expected_ph in [
+    ("ForeverNemesisFrame.tab2Pane.addNameBox", "Player name..."),
+    ("ForeverNemesisFrame.tab2Pane.addNoteBox", "Optional note..."),
+    ("ForeverNemesisFrame.dossierPane.noteBox", "Add note for player..."),
+]:
+    ph_txt = str(lua.eval(f"{box_expr}.placeholderFS:GetText()"))
+    check(ph_txt == expected_ph, f"ERR-110.6: Expected placeholder '{expected_ph}', got '{ph_txt}'")
+    check(bool(lua.eval(f"{box_expr}.placeholderFS:IsShown()")), f"ERR-110.6: Placeholder '{expected_ph}' must show when empty & unfocused")
+    lua.execute(f"{box_expr}:SetFocus()")
+    check(bool(lua.eval(f"not {box_expr}.placeholderFS:IsShown()")), f"ERR-110.6: Placeholder '{expected_ph}' must hide on focus")
+    lua.execute(f'{box_expr}:SetText("WSG Flag Carrier"); {box_expr}:ClearFocus()')
+    check(bool(lua.eval(f"not {box_expr}.placeholderFS:IsShown()")), f"ERR-110.6: Placeholder '{expected_ph}' must stay hidden when text is non-empty")
+    lua.execute(f'{box_expr}:SetText("")')
+    check(bool(lua.eval(f"{box_expr}.placeholderFS:IsShown()")), f"ERR-110.6: Placeholder '{expected_ph}' must reappear when cleared")
+
+# Re-verify 0 2D sibling overlaps across ALL windows & tabs after ERR-110 layout updates!
+for theme_name in ("navy", "wow"):
+    lua.execute(f'ForeverNemesis:GetSettings().theme = "{theme_name}"; ForeverNemesis:RefreshAllUI()')
+    for tab_idx in (1, 2, 3):
+        lua.execute(f"ForeverNemesis:ToggleMainUI({tab_idx})")
+        ov = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisFrame)").values()]
+        check(len(ov) == 0, f"ERR-110 2D Overlap in ForeverNemesisFrame Tab {tab_idx} ({theme_name}): {ov}")
+    ov_a = [x for x in lua.eval("ResolveFrameRects(ForeverNemesisAlertFrame)").values()]
+    check(len(ov_a) == 0, f"ERR-110 2D Overlap in ForeverNemesisAlertFrame ({theme_name}): {ov_a}")
+
+print("[PASS 8] Scenario 7: All 6 ERR-110 Live WSG Defects + Character-Pixel Button-Fit Gate + Legacy DB Migration verified!")
+print(f"\nALL {PASS_COUNT}/{PASS_COUNT} FOREVERNEMESIS v1.0.1.01 ASSERTIONS PASSED 100% GREEN!")

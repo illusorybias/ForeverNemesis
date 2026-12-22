@@ -1,5 +1,16 @@
 # Changelog — ForeverNemesis
 
+## [1.0.1.01] - 2026-12-22
+
+### Fixed
+- **ERR-110 Live Warsong Gulch 6-Defect Polish & Data Migration (`ForeverNemesisCore.lua`, `ForeverNemesisUI.lua`):**
+  1. **Zero Button Text Overflow:** Added universal `FitButtonLabel` anchoring (`LEFT +8` to `RIGHT -8`, single-line no-wrap), widened 2-column Settings & Audio buttons (`218px`), and tightened sound labels (`Sound: Raid Warning`, `Sound: PvP Flag`, `Sound: Ready Check`, `Sound: Drum`) so every button fits cleanly in both themes.
+  2. **Clean Kill Ledger (`0` `0x / 0x` BG Bystanders):** Hostile scans and non-killing-blow assists stay strictly in transient in-memory intelligence (`recentHostiles` / `intelCache`); `Kill Ledger` strictly lists records with `deathsTo >= 1` or `revengeKills >= 1`, and a one-pass `ADDON_LOADED` / `InitDB` migration automatically prunes legacy `0x / 0x` untracked bystanders while preserving real killers and tracked targets.
+  3. **Authoritative Class & PvP Rank Resolution:** Added `GetPlayerInfoByGUID(ev.sourceGUID)` extraction during `C_DeathRecap` resolution, deterministic WoW: Forever `1.60.1` class-exclusive spell inference & saved-record backfill (e.g., `Serpent Sting` / `Auto Shot` -> `Hunter`), and consistent `Rank:` resolution (`pvpRankName` / `pvpTitle` / `rankName` / `guildRankName` fallback — eliminating `<Guild> (Squire)` vs `Rank: Unranked` contradictions).
+  4. **WoW: Forever Two-Part Character Surnames Preserved:** Preserves space-separated Forever surnames (`"Sarrid Backwood"`, `"Illusorybias Lockherbmine"`) without turning surnames into fake `-Realm` hyphens or chopping them off in table rows, supports first-name prefix alias matching & live surname upgrade (`/nemesis add Sarrid`), and automatically migrates legacy `"First-Surname"` / fake-realm records without data loss.
+  5. **Widened 3D Alert Popup (`488 x 244`) & Table/Footer Columns:** Dedicated `<Guild> (Rank)` sub-header on `ForeverNemesisAlertFrame` (`0` `<...` clipping), full `(x, y)` coordinate visibility (`Warsong Gulch • Lumber Mill (38.4, 52.1)`), widened `ForeverNemesisFrame` (`776 x 484`) columns (`WSG • Serpent Sting`, `Warsong Gulch (Just now)`), and crisp non-truncating footers.
+  6. **EditBox Placeholders & Distinct Per-Target Toggle:** Added muted auto-hiding placeholders (`"Player name..."`, `"Optional note..."`, `"Add note for player..."`, `"Filter name, guild..."`) and renamed the Dossier toggle from `Scanning: ON` to `Track Target: ON` / `Track Target: OFF` (clearly distinct from the global `Scanner: ON` toggle).
+
 ## [1.0.1] - 2026-12-22
 
 ### Changed
